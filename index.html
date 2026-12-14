@@ -3761,6 +3761,14 @@ body:not(.month-picker-open) .month-back-bar {
     <button class="btn-action export" onclick="exportExcel()">
       📥 ייצוא לאקסל
     </button>
+	  <button
+  id="extras-report-btn"
+  class="btn-action export"
+  onclick="exportExtrasReport()"
+  style="display:none;"
+>
+  ✨ דוח תוספות
+</button>
 <button
   class="btn-action"
   onclick="openSpecialReportChoice()"
@@ -7784,6 +7792,7 @@ function renderRows() {
 updateMasavApprovalButton();
 
 renderChecksCenter();
+	updateExtrasReportButton();
 
   rowsList.innerHTML = '';
 
@@ -10888,6 +10897,452 @@ function exportExcelNow(includeMarked) {
   URL.revokeObjectURL(url);
 
   showToast('✅ הקובץ יוצא בהצלחה!');
+}
+	function getLatestExtraReport(
+  row,
+  type
+) {
+  const history =
+    Array.isArray(row?.history)
+      ? row.history
+      : [];
+
+  return [...history]
+    .reverse()
+    .find(item => {
+      const phoneData =
+        item &&
+        item.phoneData &&
+        typeof item.phoneData === 'object'
+          ? item.phoneData
+          : null;
+
+      if (!phoneData) {
+        return false;
+      }
+
+      if (type === 'hanukkah') {
+        return (
+          phoneData.extrasMode === 'חנוכה' ||
+          Number(phoneData.hanukkahDays || 0) > 0
+        );
+      }
+
+      if (type === 'tenDays') {
+        return (
+          phoneData.extrasMode === 'עשרת ימי תשובה' ||
+          Number(phoneData.noteDays || 0) > 0 ||
+          Number(phoneData.noteMinutes || 0) > 0
+        );
+      }
+
+      return false;
+    });
+}
+
+
+function getExtrasReportData() {
+  const month =
+    activeMonth();
+
+  if (
+    !month ||
+    !Array.isArray(month.rows)
+  ) {
+    return {
+      month: null,
+      hanukkah: [],
+      tenDays: []
+    };
+  }
+
+  const hanukkah = [];
+  const tenDays = [];
+
+  month.rows.forEach(row => {
+
+    // ===== חנוכה =====
+
+    const hanukkahReport =
+      getLatestExtraReport(
+        row,
+        'hanukkah'
+      );
+
+    if (hanukkahReport) {
+      const data =
+        hanukkahReport.phoneData || {};
+
+      const days =
+        Number(
+          data.hanukkahDays || 0
+        );
+
+      if (days > 0) {
+        hanukkah.push({
+          name: row.name || '',
+          days: days,
+          amount: days * 100,
+          date:
+            hanukkahReport.date || ''
+        });
+      }
+    }
+
+
+    // ===== עשרת ימי תשובה =====
+
+    const tenDaysReport =
+      getLatestExtraReport(
+        row,
+        'tenDays'
+      );
+
+    if (tenDaysReport) {
+      const data =
+        tenDaysReport.phoneData || {};
+
+      const days =
+        Number(
+          data.noteDays || 0
+        );
+
+      const minutes =
+        Number(
+          data.noteMinutes || 0
+        );
+
+      let dayRate = 30;
+
+      if (
+        String(data.reportType || '') !==
+        'hourly'
+      ) {
+        const hours =
+          Number(data.hours || 0);
+
+        const normalMinutes =
+          Number(data.minutes || 0);
+
+        const totalHours =
+          hours +
+          (normalMinutes / 60);
+
+        dayRate =
+          totalHours <= 4
+            ? 37
+            : 30;
+      }
+
+      const amount =
+        Math.round(
+          (
+            (days * dayRate) +
+            ((minutes / 30) * 10)
+          ) * 100
+        ) / 100;
+
+      if (
+        days > 0 ||
+        minutes > 0
+      ) {
+        tenDays.push({
+          name: row.name || '',
+          days: days,
+          minutes: minutes,
+          dayRate: dayRate,
+          amount: amount,
+          date:
+            tenDaysReport.date || ''
+        });
+      }
+    }
+
+  });
+
+  return {
+    month: month,
+    hanukkah: hanukkah,
+    tenDays: tenDays
+  };
+}
+
+
+function updateExtrasReportButton() {
+  const button =
+    document.getElementById(
+      'extras-report-btn'
+    );
+
+  if (!button) {
+    return;
+  }
+
+  const data =
+    getExtrasReportData();
+
+  const hasHanukkah =
+    data.hanukkah.length > 0;
+
+  const hasTenDays =
+    data.tenDays.length > 0;
+
+  if (
+    !hasHanukkah &&
+    !hasTenDays
+  ) {
+    button.style.display = 'none';
+    return;
+  }
+
+  button.style.display = '';
+
+  if (
+    hasHanukkah &&
+    hasTenDays
+  ) {
+    button.textContent =
+      '✨ דוח תוספות';
+
+  } else if (hasHanukkah) {
+
+    button.textContent =
+      '🕎 דוח תוספות – חנוכה';
+
+  } else {
+
+    button.textContent =
+      '📖 דוח תוספות – עשרת ימי תשובה';
+  }
+}
+
+
+function exportExtrasReport() {
+  if (!authToken) {
+    requireAuth(
+      exportExtrasReport
+    );
+    return;
+  }
+
+  if (
+    typeof XLSX === 'undefined'
+  ) {
+    showToast(
+      '❌ ספריית Excel לא נטענה'
+    );
+    return;
+  }
+
+  const report =
+    getExtrasReportData();
+
+  const month =
+    report.month;
+
+  if (!month) {
+    showToast(
+      '❌ לא נמצא חודש פעיל'
+    );
+    return;
+  }
+
+  if (
+    report.hanukkah.length === 0 &&
+    report.tenDays.length === 0
+  ) {
+    showToast(
+      'אין תוספות לדיווח בחודש זה'
+    );
+    return;
+  }
+
+  const workbook =
+    XLSX.utils.book_new();
+
+  workbook.Workbook = {
+    Views: [
+      {
+        RTL: true
+      }
+    ]
+  };
+
+
+  // ==============================
+  // גיליון חנוכה
+  // ==============================
+
+  if (
+    report.hanukkah.length > 0
+  ) {
+    const totalDays =
+      report.hanukkah.reduce(
+        (sum, item) =>
+          sum + item.days,
+        0
+      );
+
+    const totalAmount =
+      report.hanukkah.reduce(
+        (sum, item) =>
+          sum + item.amount,
+        0
+      );
+
+    const data = [
+      [
+        `דוח תוספות חנוכה — ${month.name}`
+      ],
+      [],
+      [
+        '#',
+        'שם',
+        'ימי חנוכה',
+        'סכום חנוכה'
+      ]
+    ];
+
+    report.hanukkah.forEach(
+      (item, index) => {
+        data.push([
+          index + 1,
+          item.name,
+          item.days,
+          item.amount
+        ]);
+      }
+    );
+
+    data.push([]);
+
+    data.push([
+      '',
+      'סה״כ',
+      totalDays,
+      totalAmount
+    ]);
+
+    const sheet =
+      XLSX.utils.aoa_to_sheet(
+        data
+      );
+
+    sheet['!cols'] = [
+      { wch: 6 },
+      { wch: 30 },
+      { wch: 15 },
+      { wch: 18 }
+    ];
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      sheet,
+      'חנוכה'
+    );
+  }
+
+
+  // ==============================
+  // גיליון עשרת ימי תשובה
+  // ==============================
+
+  if (
+    report.tenDays.length > 0
+  ) {
+    const totalDays =
+      report.tenDays.reduce(
+        (sum, item) =>
+          sum + item.days,
+        0
+      );
+
+    const totalMinutes =
+      report.tenDays.reduce(
+        (sum, item) =>
+          sum + item.minutes,
+        0
+      );
+
+    const totalAmount =
+      report.tenDays.reduce(
+        (sum, item) =>
+          sum + item.amount,
+        0
+      );
+
+    const data = [
+      [
+        `דוח תוספות עשרת ימי תשובה — ${month.name}`
+      ],
+      [],
+      [
+        '#',
+        'שם',
+        'ימים',
+        'דקות',
+        'סכום התוספת'
+      ]
+    ];
+
+    report.tenDays.forEach(
+      (item, index) => {
+        data.push([
+          index + 1,
+          item.name,
+          item.days,
+          item.minutes,
+          item.amount
+        ]);
+      }
+    );
+
+    data.push([]);
+
+    data.push([
+      '',
+      'סה״כ',
+      totalDays,
+      totalMinutes,
+      totalAmount
+    ]);
+
+    const sheet =
+      XLSX.utils.aoa_to_sheet(
+        data
+      );
+
+    sheet['!cols'] = [
+      { wch: 6 },
+      { wch: 30 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 18 }
+    ];
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      sheet,
+      'עשרת ימי תשובה'
+    );
+  }
+
+
+  const safeMonthName =
+    String(month.name || 'חודש')
+      .replace(
+        /[\\\/:*?"<>|]/g,
+        '-'
+      );
+
+  XLSX.writeFile(
+    workbook,
+    `דוח_תוספות_${safeMonthName}.xlsx`
+  );
+
+  showToast(
+    '✅ דוח התוספות הופק בהצלחה'
+  );
 }
   function getSpecialReportRows() {
   const month =
