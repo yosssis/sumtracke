@@ -3640,10 +3640,37 @@ body:not(.month-picker-open) .month-back-bar {
 </button>
 </div>
      <div class="total-bar">
-      <div class="total-label">
-        סה"כ
-        <span class="total-count" id="total-count">0 פריטים</span>
-      </div>
+<div class="total-label">
+  סה"כ
+
+  <span
+    class="total-count"
+    id="total-count"
+  >
+    0 פריטים
+  </span>
+
+  <button
+    type="button"
+    id="pending-transfer-btn"
+    onclick="openPendingTransfers()"
+    style="
+      display:none;
+      margin-top:7px;
+      padding:5px 10px;
+      border:1px solid rgba(255,255,255,0.55);
+      border-radius:9px;
+      background:rgba(255,255,255,0.16);
+      color:#fff;
+      font-family:Heebo;
+      font-size:0.72rem;
+      font-weight:800;
+      cursor:pointer;
+    "
+  >
+    ⚠️ ממתינים להעברה: 0
+  </button>
+</div>
       <div class="total-amount-el" id="total-amount">₪0.00</div>
     </div>
     <div id="month-students-section">
@@ -4197,6 +4224,118 @@ body:not(.month-picker-open) .month-back-bar {
         style="background:#2ecc71;"
       >
         אשר שהועבר
+      </button>
+    </div>
+  </div>
+</div>
+	<!-- Pending Transfers Dialog -->
+<div
+  class="overlay"
+  id="pending-transfers-overlay"
+>
+  <div
+    class="dialog"
+    style="
+      max-width:620px;
+      width:94%;
+      max-height:85vh;
+      overflow-y:auto;
+      text-align:right;
+    "
+  >
+    <div class="dialog-icon">
+      💰
+    </div>
+
+    <div class="dialog-msg">
+      ממתינים להעברה
+    </div>
+
+    <div
+      class="dialog-sub"
+      style="
+        margin-bottom:14px;
+        line-height:1.6;
+      "
+    >
+      תלמידים שיש עבורם סכום שטרם הועבר.
+      תלמידים המסומנים בכרטיס אינם נכללים כאן.
+    </div>
+
+    <div
+      id="pending-transfers-list"
+      style="
+        display:flex;
+        flex-direction:column;
+        gap:10px;
+        margin-bottom:18px;
+      "
+    ></div>
+
+    <div class="dialog-btns">
+      <button
+        class="btn-cancel"
+        onclick="closePendingTransfers()"
+      >
+        סגור
+      </button>
+    </div>
+  </div>
+</div>
+	<!-- Previous Debts For MASAV Dialog -->
+<div
+  class="overlay"
+  id="masav-carry-overlay"
+>
+  <div
+    class="dialog"
+    style="
+      max-width:650px;
+      width:94%;
+      max-height:85vh;
+      overflow-y:auto;
+      text-align:right;
+    "
+  >
+    <div class="dialog-icon">💰</div>
+
+    <div class="dialog-msg">
+      חובות מחודשים קודמים
+    </div>
+
+    <div
+      class="dialog-sub"
+      style="line-height:1.6;"
+    >
+      סמן רק חובות שברצונך לצרף
+      לקובץ המס״ב הנוכחי.
+      חוב שלא תסמן יישאר ממתין לחודש הבא.
+    </div>
+
+    <div
+      id="masav-carry-list"
+      style="
+        display:flex;
+        flex-direction:column;
+        gap:8px;
+        margin:15px 0;
+      "
+    ></div>
+
+    <div class="dialog-btns">
+      <button
+        class="btn-cancel"
+        onclick="closeMasavCarryDialog()"
+      >
+        ביטול
+      </button>
+
+      <button
+        class="btn-confirm-del"
+        onclick="continueMasavExportWithCarry()"
+        style="background:#2ecc71;"
+      >
+        המשך להפקת מס״ב
       </button>
     </div>
   </div>
@@ -7793,6 +7932,7 @@ updateMasavApprovalButton();
 
 renderChecksCenter();
 	updateExtrasReportButton();
+	updatePendingTransfersButton();
 
   rowsList.innerHTML = '';
 
@@ -12074,6 +12214,417 @@ queueStudentEmailsFromSite(
     '✅ ההעברה אושרה ונשמרה'
   );
 }
+function getPendingTransferItems() {
+  const result = [];
+
+  const allMonths =
+    Array.isArray(months)
+      ? months
+      : [];
+
+  const allBatches =
+    Array.isArray(
+      masavBatches
+    )
+      ? masavBatches
+      : [];
+
+  allMonths.forEach(
+    month => {
+      const rows =
+        Array.isArray(
+          month.rows
+        )
+          ? month.rows
+          : [];
+
+      const monthBatches =
+        allBatches.filter(
+          batch =>
+            String(
+              batch.monthId
+            ) ===
+            String(
+              month.id
+            )
+        );
+
+      if (
+        monthBatches.length ===
+        0
+      ) {
+        return;
+      }
+
+      rows.forEach(row => {
+        if (!row) {
+          return;
+        }
+
+        /*
+          תלמיד מסומן
+          לא נכנס לממתינים.
+        */
+        if (
+          row.marked === true
+        ) {
+          return;
+        }
+
+        /*
+          בודק גם אם החוב
+          שולם בתוך MASAV
+          של חודש מאוחר יותר.
+        */
+        const alreadyApproved =
+          allBatches.some(
+            batch =>
+              batch.status ===
+                'approved' &&
+              (
+                batch.items ||
+                []
+              ).some(item =>
+                item.transferStatus ===
+                  'approved' &&
+                masavItemCoversRow(
+                  batch,
+                  item,
+                  month.id,
+                  row.id
+                )
+              )
+          );
+
+        if (alreadyApproved) {
+          return;
+        }
+
+        /*
+          החוב נמצא כרגע
+          בקובץ שממתין לאישור.
+        */
+        const includedInActiveExport =
+          allBatches.some(
+            batch =>
+              batch.active ===
+                true &&
+              batch.status ===
+                'exported' &&
+              (
+                batch.items ||
+                []
+              ).some(item =>
+                item.transferStatus !==
+                  'rejected' &&
+                masavItemCoversRow(
+                  batch,
+                  item,
+                  month.id,
+                  row.id
+                )
+              )
+          );
+
+        if (
+          includedInActiveExport
+        ) {
+          return;
+        }
+
+        const rejectedItem =
+          [...allBatches]
+            .reverse()
+            .flatMap(
+              batch =>
+                (
+                  batch.items ||
+                  []
+                ).map(item => ({
+                  batch,
+                  item
+                }))
+            )
+            .find(entry =>
+              entry.item
+                .transferStatus ===
+                'rejected' &&
+              masavItemCoversRow(
+                entry.batch,
+                entry.item,
+                month.id,
+                row.id
+              )
+            );
+
+        const missing = [];
+
+        if (
+          !String(
+            row.accountNumber ||
+            ''
+          ).trim()
+        ) {
+          missing.push(
+            'מספר חשבון'
+          );
+        }
+
+        if (
+          !String(
+            row.bankCode ||
+            ''
+          ).trim()
+        ) {
+          missing.push(
+            'בנק'
+          );
+        }
+
+        if (
+          !String(
+            row.branchCode ||
+            ''
+          ).trim()
+        ) {
+          missing.push(
+            'סניף'
+          );
+        }
+
+        let reason =
+          'לא נכלל בהעברה';
+
+        if (rejectedItem) {
+          reason =
+            rejectedItem.item
+              .rejectionReason ||
+            'נדחה בבנק';
+
+        } else if (
+          missing.length > 0
+        ) {
+          reason =
+            'חסרים פרטי בנק: ' +
+            missing.join(', ');
+        }
+
+        result.push({
+          monthId:
+            month.id,
+
+          monthName:
+            month.name || '',
+
+          rowId:
+            row.id,
+
+          name:
+            String(
+              row.name ||
+              'ללא שם'
+            ).trim(),
+
+          amount:
+            Number(
+              row.amount
+            ) || 0,
+
+          reason:
+            reason
+        });
+      });
+    }
+  );
+
+  return result;
+}
+
+
+function getPendingTransferGroups() {
+  const items =
+    getPendingTransferItems();
+
+  const map =
+    new Map();
+
+  items.forEach(item => {
+    const key =
+      String(item.name || '')
+        .trim()
+        .toLowerCase();
+
+    if (!map.has(key)) {
+      map.set(key, {
+        name: item.name,
+        total: 0,
+        items: []
+      });
+    }
+
+    const group =
+      map.get(key);
+
+    group.total +=
+      Number(item.amount) || 0;
+
+    group.items.push(item);
+  });
+
+  return [
+    ...map.values()
+  ];
+}
+
+
+function updatePendingTransfersButton() {
+  const button =
+    document.getElementById(
+      'pending-transfer-btn'
+    );
+
+  if (!button) {
+    return;
+  }
+
+  const groups =
+    getPendingTransferGroups();
+
+  if (groups.length === 0) {
+    button.style.display =
+      'none';
+
+    return;
+  }
+
+  button.style.display =
+    '';
+
+  button.textContent =
+    '⚠️ ממתינים להעברה: ' +
+    groups.length;
+}
+
+
+function openPendingTransfers() {
+  const overlay =
+    document.getElementById(
+      'pending-transfers-overlay'
+    );
+
+  const list =
+    document.getElementById(
+      'pending-transfers-list'
+    );
+
+  if (
+    !overlay ||
+    !list
+  ) {
+    return;
+  }
+
+  const groups =
+    getPendingTransferGroups();
+
+  if (groups.length === 0) {
+    showToast(
+      'אין תלמידים הממתינים להעברה'
+    );
+
+    return;
+  }
+
+  list.innerHTML =
+    groups.map(group => {
+
+      const debts =
+        group.items
+          .map(item => `
+            <div
+              style="
+                margin-top:5px;
+                padding:8px 10px;
+                background:#faf8f5;
+                border-radius:8px;
+                border:1px solid rgba(0,0,0,0.06);
+              "
+            >
+              <div>
+                <strong>
+                  ${esc(item.monthName)}
+                </strong>
+
+                —
+                ${fmt(item.amount)}
+              </div>
+
+              <div
+                style="
+                  margin-top:3px;
+                  color:#c65a32;
+                  font-size:0.72rem;
+                "
+              >
+                ${esc(item.reason)}
+              </div>
+            </div>
+          `)
+          .join('');
+
+      return `
+        <div
+          style="
+            padding:12px;
+            background:#fff;
+            border:1px solid rgba(0,0,0,0.08);
+            border-radius:12px;
+          "
+        >
+          <div
+            style="
+              display:flex;
+              justify-content:space-between;
+              gap:10px;
+              align-items:center;
+            "
+          >
+            <strong>
+              ${esc(group.name)}
+            </strong>
+
+            <strong
+              style="
+                color:var(--accent);
+                direction:ltr;
+              "
+            >
+              ${fmt(group.total)}
+            </strong>
+          </div>
+
+          ${debts}
+        </div>
+      `;
+    })
+    .join('');
+
+  overlay.classList.add(
+    'show'
+  );
+}
+
+
+function closePendingTransfers() {
+  document
+    .getElementById(
+      'pending-transfers-overlay'
+    )
+    ?.classList.remove(
+      'show'
+    );
+}
+	
 function getActiveMasavBatch(monthId) {
   return masavBatches.find(batch =>
     String(batch.monthId) === String(monthId) &&
@@ -12081,31 +12632,305 @@ function getActiveMasavBatch(monthId) {
   ) || null;
 }
 
-function getApprovedMasavRowIds(monthId) {
-  const approvedIds = new Set();
+function masavItemCoversRow(
+  batch,
+  item,
+  monthId,
+  rowId
+) {
+  const components =
+    Array.isArray(
+      item?.components
+    )
+      ? item.components
+      : [];
 
-  masavBatches.forEach(batch => {
-    if (
-      String(batch.monthId) !== String(monthId) ||
-      batch.status !== 'approved'
-    ) {
-      return;
-    }
-
-   (batch.items || []).forEach(item => {
   if (
-    item.transferStatus === 'rejected'
+    components.length > 0
   ) {
-    return;
+    return components.some(
+      component =>
+        String(
+          component.monthId
+        ) ===
+          String(monthId) &&
+        String(
+          component.rowId
+        ) ===
+          String(rowId)
+    );
   }
 
-  approvedIds.add(String(item.rowId));
-});
-  });
+  return (
+    String(batch?.monthId) ===
+      String(monthId) &&
+    String(item?.rowId) ===
+      String(rowId)
+  );
+}
+
+
+function getApprovedMasavRowIds(
+  monthId
+) {
+  const approvedIds =
+    new Set();
+
+  masavBatches.forEach(
+    batch => {
+      if (
+        batch.status !==
+        'approved'
+      ) {
+        return;
+      }
+
+      (batch.items || [])
+        .forEach(item => {
+
+          if (
+            item.transferStatus !==
+            'approved'
+          ) {
+            return;
+          }
+
+          const components =
+            Array.isArray(
+              item.components
+            )
+              ? item.components
+              : [];
+
+          if (
+            components.length > 0
+          ) {
+            components.forEach(
+              component => {
+                if (
+                  String(
+                    component.monthId
+                  ) ===
+                    String(
+                      monthId
+                    )
+                ) {
+                  approvedIds.add(
+                    String(
+                      component.rowId
+                    )
+                  );
+                }
+              }
+            );
+
+            return;
+          }
+
+          if (
+            String(
+              batch.monthId
+            ) ===
+              String(
+                monthId
+              )
+          ) {
+            approvedIds.add(
+              String(
+                item.rowId
+              )
+            );
+          }
+        });
+    }
+  );
 
   return approvedIds;
 }
+let pendingMasavCarryContext = null;
 
+
+function getPreviousPendingItemsForMonth(
+  currentMonth
+) {
+  const currentIndex =
+    months.findIndex(month =>
+      String(month.id) ===
+      String(currentMonth.id)
+    );
+
+  if (currentIndex <= 0) {
+    return [];
+  }
+
+  const previousMonthIds =
+    new Set(
+      months
+        .slice(0, currentIndex)
+        .map(month =>
+          String(month.id)
+        )
+    );
+
+  return getPendingTransferItems()
+    .filter(item =>
+      previousMonthIds.has(
+        String(item.monthId)
+      )
+    );
+}
+
+
+function openMasavCarryDialog(
+  month,
+  currentRows
+) {
+  const debts =
+    getPreviousPendingItemsForMonth(
+      month
+    );
+
+  if (debts.length === 0) {
+    exportMasavExcelNow(
+      month,
+      currentRows,
+      []
+    );
+
+    return;
+  }
+
+  pendingMasavCarryContext = {
+    monthId: month.id,
+    currentRows: currentRows,
+    debts: debts
+  };
+
+  const list =
+    document.getElementById(
+      'masav-carry-list'
+    );
+
+  list.innerHTML =
+    debts.map((item, index) => `
+      <label
+        style="
+          display:flex;
+          align-items:center;
+          gap:10px;
+          padding:10px;
+          border:1px solid rgba(0,0,0,0.08);
+          border-radius:10px;
+          background:#fff;
+          cursor:pointer;
+        "
+      >
+        <input
+          type="checkbox"
+          class="masav-carry-checkbox"
+          data-index="${index}"
+        />
+
+        <div style="flex:1;">
+          <strong>
+            ${esc(item.name)}
+          </strong>
+
+          <div
+            style="
+              font-size:0.72rem;
+              color:var(--muted);
+              margin-top:2px;
+            "
+          >
+            ${esc(item.monthName)}
+          </div>
+        </div>
+
+        <strong
+          style="
+            color:var(--accent);
+            direction:ltr;
+          "
+        >
+          ${fmt(item.amount)}
+        </strong>
+      </label>
+    `).join('');
+
+  document
+    .getElementById(
+      'masav-carry-overlay'
+    )
+    .classList.add('show');
+}
+
+
+function closeMasavCarryDialog() {
+  document
+    .getElementById(
+      'masav-carry-overlay'
+    )
+    ?.classList.remove('show');
+
+  pendingMasavCarryContext =
+    null;
+}
+
+
+function continueMasavExportWithCarry() {
+  const context =
+    pendingMasavCarryContext;
+
+  if (!context) {
+    return;
+  }
+
+  const month =
+    months.find(item =>
+      String(item.id) ===
+      String(context.monthId)
+    );
+
+  if (!month) {
+    closeMasavCarryDialog();
+    return;
+  }
+
+  const checkedIndexes =
+    [
+      ...document.querySelectorAll(
+        '.masav-carry-checkbox:checked'
+      )
+    ].map(input =>
+      Number(input.dataset.index)
+    );
+
+  const selectedDebts =
+    checkedIndexes
+      .map(index =>
+        context.debts[index]
+      )
+      .filter(Boolean);
+
+  const currentRows =
+    context.currentRows;
+
+  document
+    .getElementById(
+      'masav-carry-overlay'
+    )
+    .classList.remove('show');
+
+  pendingMasavCarryContext =
+    null;
+
+  exportMasavExcelNow(
+    month,
+    currentRows,
+    selectedDebts
+  );
+}
 function chooseMasavRowsForExport(month, rows) {
   const approvedIds =
     getApprovedMasavRowIds(month.id);
@@ -12151,67 +12976,330 @@ function chooseMasavRowsForExport(month, rows) {
 
   return exportAll ? rows : null;
 }
+function buildMasavExportRows(
+  month,
+  currentRows,
+  oldDebts
+) {
+  const resultMap =
+    new Map();
 
-function registerMasavExport(month, rows) {
-  masavBatches.forEach(batch => {
-    if (
-      String(batch.monthId) === String(month.id) &&
-      batch.active === true
-    ) {
-      batch.active = false;
+  const normalizeName =
+    value =>
+      String(value || '')
+        .trim()
+        .toLowerCase();
 
-      if (batch.status === 'exported') {
-        batch.status = 'replaced';
-        batch.replacedAt =
-          new Date().toISOString();
+  currentRows.forEach(
+    row => {
+      const key =
+        normalizeName(
+          row.name
+        );
+
+      resultMap.set(
+        key,
+        {
+          ...row,
+
+          amount:
+            Number(
+              row.amount
+            ) || 0,
+
+          components: [
+            {
+              monthId:
+                month.id,
+
+              monthName:
+                month.name || '',
+
+              rowId:
+                row.id,
+
+              amount:
+                Number(
+                  row.amount
+                ) || 0
+            }
+          ]
+        }
+      );
+    }
+  );
+
+  (oldDebts || [])
+    .forEach(debt => {
+
+      const oldMonth =
+        months.find(m =>
+          String(m.id) ===
+          String(
+            debt.monthId
+          )
+        );
+
+      const oldRow =
+        oldMonth &&
+        Array.isArray(
+          oldMonth.rows
+        )
+          ? oldMonth.rows.find(
+              row =>
+                String(row.id) ===
+                String(
+                  debt.rowId
+                )
+            )
+          : null;
+
+      if (!oldRow) {
+        return;
+      }
+
+      const key =
+        normalizeName(
+          debt.name ||
+          oldRow.name
+        );
+
+      const currentStudentRow =
+        (month.rows || [])
+          .find(row =>
+            normalizeName(
+              row.name
+            ) === key
+          );
+
+      let target =
+        resultMap.get(key);
+
+      if (!target) {
+        const bankSource =
+          currentStudentRow ||
+          oldRow;
+
+        target = {
+          id:
+            currentStudentRow?.id ||
+            oldRow.id,
+
+          name:
+            oldRow.name,
+
+          amount:
+            0,
+
+          beneficiaryId:
+            bankSource
+              .beneficiaryId ||
+            '',
+
+          accountNumber:
+            bankSource
+              .accountNumber ||
+            '',
+
+          bankCode:
+            bankSource
+              .bankCode ||
+            '',
+
+          branchCode:
+            bankSource
+              .branchCode ||
+            '',
+
+          email:
+            bankSource.email ||
+            '',
+
+          components:
+            []
+        };
+
+        resultMap.set(
+          key,
+          target
+        );
+      }
+
+      target.amount +=
+        Number(
+          debt.amount
+        ) || 0;
+
+      target.components.push({
+        monthId:
+          debt.monthId,
+
+        monthName:
+          debt.monthName,
+
+        rowId:
+          debt.rowId,
+
+        amount:
+          Number(
+            debt.amount
+          ) || 0
+      });
+    });
+
+  return [
+    ...resultMap.values()
+  ];
+}
+function registerMasavExport(
+  month,
+  rows
+) {
+  masavBatches.forEach(
+    batch => {
+      if (
+        String(batch.monthId) ===
+          String(month.id) &&
+        batch.active === true
+      ) {
+        batch.active = false;
+
+        if (
+          batch.status ===
+          'exported'
+        ) {
+          batch.status =
+            'replaced';
+
+          batch.replacedAt =
+            new Date()
+              .toISOString();
+        }
       }
     }
-  });
+  );
 
-  const nowIso = new Date().toISOString();
+  const nowIso =
+    new Date().toISOString();
 
   const batch = {
     id:
       'masav_' +
       Date.now() +
       '_' +
-      Math.random().toString(36).slice(2, 8),
+      Math.random()
+        .toString(36)
+        .slice(2, 8),
 
-    monthId: month.id,
-    monthName: month.name || '',
-    createdAt: nowIso,
-    status: 'exported',
-    active: true,
-    reference: '',
-    approvedAt: '',
-    transferDate: '',
+    monthId:
+      month.id,
 
-    total: rows.reduce(
-      (sum, row) =>
-        sum + (Number(row.amount) || 0),
-      0
-    ),
+    monthName:
+      month.name || '',
 
-    items: rows.map(row => ({
-      rowId: row.id,
-      transferStatus: 'pending',
-      name: String(row.name || ''),
-      amount: Number(row.amount) || 0,
-      beneficiaryId:
-        String(row.beneficiaryId || ''),
-      accountNumber:
-        String(row.accountNumber || ''),
-      bankCode:
-        String(row.bankCode || ''),
-      branchCode:
-        String(row.branchCode || '')
-    }))
+    createdAt:
+      nowIso,
+
+    status:
+      'exported',
+
+    active:
+      true,
+
+    reference:
+      '',
+
+    approvedAt:
+      '',
+
+    transferDate:
+      '',
+
+    total:
+      rows.reduce(
+        (sum, row) =>
+          sum +
+          (
+            Number(
+              row.amount
+            ) || 0
+          ),
+        0
+      ),
+
+    items:
+      rows.map(row => ({
+        rowId:
+          row.id,
+
+        transferStatus:
+          'pending',
+
+        name:
+          String(
+            row.name || ''
+          ),
+
+        amount:
+          Number(
+            row.amount
+          ) || 0,
+
+        beneficiaryId:
+          String(
+            row.beneficiaryId ||
+            ''
+          ),
+
+        accountNumber:
+          String(
+            row.accountNumber ||
+            ''
+          ),
+
+        bankCode:
+          String(
+            row.bankCode ||
+            ''
+          ),
+
+        branchCode:
+          String(
+            row.branchCode ||
+            ''
+          ),
+
+        components:
+          Array.isArray(
+            row.components
+          ) &&
+          row.components.length > 0
+            ? row.components
+            : [
+                {
+                  monthId:
+                    month.id,
+
+                  monthName:
+                    month.name || '',
+
+                  rowId:
+                    row.id,
+
+                  amount:
+                    Number(
+                      row.amount
+                    ) || 0
+                }
+              ]
+      }))
   };
 
-masavBatches.push(batch);
+  masavBatches.push(
+    batch
+  );
 
-updateMasavApprovalButton();
-
+  updateMasavApprovalButton();
 
   saveData(
     'הפקת טופס מס"ב',
@@ -12220,11 +13308,12 @@ updateMasavApprovalButton();
 
   return batch;
 }
-  function exportMasavExcel() {
+function exportMasavExcel() {
   if (!authToken) {
     requireAuth(exportMasavExcel);
     return;
   }
+
   const month = activeMonth();
 
   if (
@@ -12241,114 +13330,178 @@ updateMasavApprovalButton();
     return;
   }
 
-const availableRows =
-  month.rows.filter(row => !row.marked);
+  const availableRows =
+    month.rows.filter(
+      row => !row.marked
+    );
 
-if (availableRows.length === 0) {
-  showToast(
-    'אין פריטים לא מסומנים לייצוא למס״ב'
-  );
-  return;
-}
+  if (availableRows.length === 0) {
+    showToast(
+      'אין פריטים לא מסומנים לייצוא למס״ב'
+    );
+    return;
+  }
 
-const rows =
-  chooseMasavRowsForExport(
+  const rows =
+    chooseMasavRowsForExport(
+      month,
+      availableRows
+    );
+
+  if (
+    !rows ||
+    rows.length === 0
+  ) {
+    showToast(
+      'הפקת המס״ב בוטלה'
+    );
+    return;
+  }
+
+  /*
+    לפני יצירת הקובץ:
+    מציגים חובות קודמים לבחירה.
+  */
+  openMasavCarryDialog(
     month,
-    availableRows
+    rows
   );
-
-if (!rows || rows.length === 0) {
-  showToast('הפקת המס״ב בוטלה');
-  return;
 }
+
+
+function exportMasavExcelNow(
+  month,
+  currentRows,
+  selectedOldDebts
+) {
+  const rows =
+    buildMasavExportRows(
+      month,
+      currentRows,
+      selectedOldDebts
+    );
+
+  if (
+    !rows ||
+    rows.length === 0
+  ) {
+    showToast(
+      'אין תלמידים להעברה'
+    );
+    return;
+  }
+
   const errors = [];
 
-  rows.forEach((row, index) => {
-    const rowNumber = index + 1;
+  rows.forEach(
+    (row, index) => {
+      const rowNumber =
+        index + 1;
 
-    const name =
-      String(row.name || '').trim();
+      const name =
+        String(
+          row.name || ''
+        ).trim();
 
-    const beneficiaryId =
-      String(row.beneficiaryId || '').trim();
+      const beneficiaryId =
+        String(
+          row.beneficiaryId || ''
+        ).trim();
 
-    const accountNumber =
-      String(row.accountNumber || '').trim();
+      const accountNumber =
+        String(
+          row.accountNumber || ''
+        ).trim();
 
-    const bankCode =
-      String(row.bankCode || '').trim();
+      const bankCode =
+        String(
+          row.bankCode || ''
+        ).trim();
 
-    const branchCode =
-      String(row.branchCode || '').trim();
+      const branchCode =
+        String(
+          row.branchCode || ''
+        ).trim();
 
+      const amount =
+        Number(row.amount);
 
+      const rowLabel =
+        name && name !== '—'
+          ? `${name} — שורה ${rowNumber}`
+          : `שורה ${rowNumber}`;
 
-    const amount =
-      Number(row.amount);
-    const rowLabel =
-  name && name !== '—'
-    ? `${name} — שורה ${rowNumber}`
-    : `שורה ${rowNumber}`;
+      if (
+        !name ||
+        name === '—'
+      ) {
+        errors.push(
+          `${rowLabel}: חסר שם מוטב`
+        );
 
-    if (
-      !name ||
-      name === '—'
-    ) {
-      errors.push(
-       `${rowLabel}: חסר שם מוטב`
-      );
-    } else if (name.length > 40) {
-      errors.push(
-      `${rowLabel}: שם המוטב ארוך מ־40 תווים`
-      );
+      } else if (
+        name.length > 40
+      ) {
+        errors.push(
+          `${rowLabel}: שם המוטב ארוך מ־40 תווים`
+        );
+      }
+
+      if (
+        beneficiaryId.length > 10
+      ) {
+        errors.push(
+          `${rowLabel}: מזהה המוטב ארוך מ־10 תווים`
+        );
+      }
+
+      if (
+        !/^\d{1,13}$/.test(
+          accountNumber
+        )
+      ) {
+        errors.push(
+          `${rowLabel}: מספר חשבון חסר או לא תקין`
+        );
+      }
+
+      if (
+        !/^\d{1,4}$/.test(
+          bankCode
+        )
+      ) {
+        errors.push(
+          `${rowLabel}: קוד בנק חסר או לא תקין`
+        );
+      }
+
+      if (
+        !/^\d{1,4}$/.test(
+          branchCode
+        )
+      ) {
+        errors.push(
+          `${rowLabel}: קוד סניף חסר או לא תקין`
+        );
+      }
+
+      if (
+        !Number.isFinite(amount) ||
+        amount <= 0
+      ) {
+        errors.push(
+          `${rowLabel}: סכום לא תקין`
+        );
+      }
     }
-
-    if (beneficiaryId.length > 10) {
-      errors.push(
-       `${rowLabel}: מזהה המוטב ארוך מ־10 תווים`
-      );
-    }
-
-    if (
-      !/^\d{1,13}$/.test(accountNumber)
-    ) {
-      errors.push(
-       `${rowLabel}: מספר חשבון חסר או לא תקין`
-      );
-    }
-
-    if (
-      !/^\d{1,4}$/.test(bankCode)
-    ) {
-      errors.push(
-       `${rowLabel}: קוד בנק חסר או לא תקין`
-      );
-    }
-
-    if (
-      !/^\d{1,4}$/.test(branchCode)
-    ) {
-      errors.push(
-       `${rowLabel}: קוד סניף חסר או לא תקין`
-      );
-    }
-
-    if (
-      !Number.isFinite(amount) ||
-      amount <= 0
-    ) {
-      errors.push(
-       `${rowLabel}: סכום לא תקין`
-      );
-    }
-
-   
-  });
+  );
 
   if (errors.length > 0) {
     alert(
       'לא ניתן לייצא טופס מס"ב:\n\n' +
-      errors.slice(0, 15).join('\n') +
+      errors
+        .slice(0, 15)
+        .join('\n') +
       (
         errors.length > 15
           ? `\n\nועוד ${errors.length - 15} שגיאות`
@@ -12363,71 +13516,95 @@ if (!rows || rows.length === 0) {
     return;
   }
 
-const excelData = [
-  [
-    'שם המוטב',
-    'מזהה מוטב',
-    'מספר החשבון ',
-    'בנק',
-    'סניף',
-   'סכום',
-'הערה'
-  ]
-];
+  const excelData = [
+    [
+      'שם המוטב',
+      'מזהה מוטב',
+      'מספר החשבון ',
+      'בנק',
+      'סניף',
+      'סכום',
+      'הערה'
+    ]
+  ];
 
-rows.forEach(row => {
-  excelData.push([
-    String(row.name || '').trim(),
+  rows.forEach(row => {
+    excelData.push([
+      String(
+        row.name || ''
+      ).trim(),
 
-    String(
-      row.beneficiaryId || ''
-    ).trim(),
+      String(
+        row.beneficiaryId || ''
+      ).trim(),
 
-    Number(row.accountNumber),
+      Number(
+        row.accountNumber
+      ),
 
-    Number(row.bankCode),
+      Number(
+        row.bankCode
+      ),
 
-    Number(row.branchCode),
+      Number(
+        row.branchCode
+      ),
 
-  Number(
-  Number(row.amount).toFixed(2)
-),
-''
-  ]);
-});
+      Number(
+        Number(
+          row.amount
+        ).toFixed(2)
+      ),
+
+      ''
+    ]);
+  });
 
   const worksheet =
-    XLSX.utils.aoa_to_sheet(excelData);
+    XLSX.utils.aoa_to_sheet(
+      excelData
+    );
 
-worksheet['!cols'] = [
-  { wch: 25 },
-  { wch: 14 },
-  { wch: 16 },
-  { wch: 8 },
-  { wch: 8 },
-  { wch: 14 },
-  { wch: 25 }
-];
+  worksheet['!cols'] = [
+    { wch: 25 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 8 },
+    { wch: 8 },
+    { wch: 14 },
+    { wch: 25 }
+  ];
 
   for (
     let rowNumber = 2;
-    rowNumber <= excelData.length;
+    rowNumber <=
+      excelData.length;
     rowNumber++
   ) {
     const beneficiaryCell =
-      worksheet[`B${rowNumber}`];
+      worksheet[
+        `B${rowNumber}`
+      ];
 
     const accountCell =
-      worksheet[`C${rowNumber}`];
+      worksheet[
+        `C${rowNumber}`
+      ];
 
     const bankCell =
-      worksheet[`D${rowNumber}`];
+      worksheet[
+        `D${rowNumber}`
+      ];
 
     const branchCell =
-      worksheet[`E${rowNumber}`];
+      worksheet[
+        `E${rowNumber}`
+      ];
 
     const amountCell =
-      worksheet[`F${rowNumber}`];
+      worksheet[
+        `F${rowNumber}`
+      ];
 
     if (beneficiaryCell) {
       beneficiaryCell.z = '0';
@@ -12468,17 +13645,23 @@ worksheet['!cols'] = [
   );
 
   const safeMonthName =
-    String(month.name || 'חודש')
-      .replace(/[\\/:*?"<>|]/g, '-');
+    String(
+      month.name || 'חודש'
+    ).replace(
+      /[\\/:*?"<>|]/g,
+      '-'
+    );
 
   XLSX.writeFile(
     workbook,
     `טופס_מסב_${safeMonthName}.xlsx`
   );
-registerMasavExport(
-  month,
-  rows
-);
+
+  registerMasavExport(
+    month,
+    rows
+  );
+
   showToast(
     '✅ טופס מס"ב נוצר בהצלחה'
   );
