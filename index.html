@@ -12285,8 +12285,8 @@ function getPendingTransferItems() {
                 batch.items ||
                 []
               ).some(item =>
-                item.transferStatus ===
-                  'approved' &&
+                             item.transferStatus !==
+                  'rejected' &&
                 masavItemCoversRow(
                   batch,
                   item,
@@ -12689,8 +12689,8 @@ function getApprovedMasavRowIds(
         .forEach(item => {
 
           if (
-            item.transferStatus !==
-            'approved'
+                       item.transferStatus ===
+            'rejected'
           ) {
             return;
           }
