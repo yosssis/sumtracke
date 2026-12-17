@@ -9791,7 +9791,7 @@ renderExtraExpenses();
 
   showToast('✅ ההוצאה המזדמנת נשמרה');
 }
-function saveEditRow() {
+async function saveEditRow() {
   if (!authToken) {
   requireAuth(saveEditRow);
   return;
@@ -10025,12 +10025,24 @@ if (bankDetailsChanged) {
     }
   });
 }
-  closeEditDialog();
-  renderRows();
- saveData(
-  'עריכת פריט',
-  row.name
-);
+const saveOk =
+  await saveData(
+    'עריכת פריט',
+    row.name,
+    {
+      immediate: true
+    }
+  );
+
+if (!saveOk) {
+  showToast(
+    '❌ השמירה לשרת נכשלה. החלון נשאר פתוח.'
+  );
+  return;
+}
+
+closeEditDialog();
+renderRows();
 
 const studentEmailNotifications = [];
 
@@ -10089,7 +10101,9 @@ queueStudentEmailsFromSite(
   studentEmailNotifications
 );
 
-showToast('✅ הפריט עודכן');
+showToast(
+  '✅ הפריט עודכן ונשמר בשרת'
+);
   }
   let historyRowId = null;
 
@@ -16364,134 +16378,227 @@ renderExtraExpenses();
     );
   }
 }
-function saveData(auditAction = '', auditDetails = '') {
+async function saveData(
+  auditAction = '',
+  auditDetails = '',
+  options = {}
+) {
   localSavePending = true;
-  const payload = getPayload();
-  const currentUndoState = getUndoState();
-  registerUndoForSave(currentUndoState, auditAction);
+
+  const payload =
+    getPayload();
+
+  const currentUndoState =
+    getUndoState();
+
+  registerUndoForSave(
+    currentUndoState,
+    auditAction
+  );
+
   try {
-    localStorage.setItem(LOCAL_KEY, payload);
-  } catch(e) {}
+    localStorage.setItem(
+      LOCAL_KEY,
+      payload
+    );
+  } catch (e) {}
 
   clearTimeout(saveTimer);
 
-  saveTimer = setTimeout(async () => {
+  const performSave =
+    async () => {
 
-    if (!authToken) {
-      setSyncStatus('offline');
-      return;
-    }
+      if (!authToken) {
+        setSyncStatus(
+          'offline'
+        );
 
-    setSyncStatus('saving');
+        return false;
+      }
 
-    try {
-      const response = await fetch(API_URL, {
-        method: 'POST',
-        redirect: 'follow',
-body: JSON.stringify({
-  action: 'saveData',
-  token: authToken,
-  payload: JSON.parse(payload),
-  auditAction: auditAction,
-  auditDetails: auditDetails
-}),
-        headers: {
-          'Content-Type': 'text/plain;charset=utf-8'
+      setSyncStatus(
+        'saving'
+      );
+
+      try {
+        const response =
+          await fetch(
+            API_URL,
+            {
+              method:
+                'POST',
+
+              redirect:
+                'follow',
+
+              body:
+                JSON.stringify({
+                  action:
+                    'saveData',
+
+                  token:
+                    authToken,
+
+                  payload:
+                    JSON.parse(
+                      payload
+                    ),
+
+                  auditAction:
+                    auditAction,
+
+                  auditDetails:
+                    auditDetails
+                }),
+
+              headers: {
+                'Content-Type':
+                  'text/plain;charset=utf-8'
+              }
+            }
+          );
+
+        const text =
+          await response.text();
+
+        if (
+          text.trim() ===
+          'unauthorized'
+        ) {
+          authToken = '';
+
+          sessionStorage
+            .removeItem(
+              'authToken'
+            );
+
+          setSyncStatus(
+            'offline'
+          );
+
+          return false;
         }
-      });
 
-const text =
-  await response.text();
+        let result;
 
-if (
-  text.trim() === 'unauthorized'
-) {
-  authToken = '';
+        try {
+          result =
+            JSON.parse(
+              text
+            );
 
-  sessionStorage.removeItem(
-    'authToken'
-  );
+        } catch (err) {
+          throw new Error(
+            'Invalid server response: ' +
+            text
+          );
+        }
 
-  setSyncStatus('offline');
-  return;
+        if (
+          !result.ok &&
+          result.error ===
+            'revision_conflict'
+        ) {
+          setSyncStatus(
+            'error'
+          );
+
+          showToast(
+            '⚠️ הנתונים השתנו ממקור אחר. ' +
+            'השמירה נעצרה כדי למנוע דריסת נתונים. ' +
+            'יש לרענן את הנתונים לפני המשך עריכה.'
+          );
+
+          console.warn(
+            'REVISION CONFLICT',
+            {
+              local:
+                dataRevision,
+
+              server:
+                result
+                  .serverRevision
+            }
+          );
+
+          return false;
+        }
+
+        if (!result.ok) {
+          throw new Error(
+            result.error ||
+            'save_failed'
+          );
+        }
+
+        dataRevision =
+          Number(
+            result.revision
+          ) ||
+          dataRevision;
+
+        if (
+          Array.isArray(
+            result
+              .studentBankProfiles
+          )
+        ) {
+          studentBankProfiles =
+            result
+              .studentBankProfiles;
+        }
+
+        try {
+          localStorage
+            .setItem(
+              LOCAL_KEY,
+              getPayload()
+            );
+        } catch (e) {}
+
+        localSavePending =
+          false;
+
+        externalUpdateNoticeShown =
+          false;
+
+        setSyncStatus(
+          'saved'
+        );
+
+        return true;
+
+      } catch (e) {
+        console.error(
+          'SAVE ERROR:',
+          e
+        );
+
+        setSyncStatus(
+          'offline'
+        );
+
+        return false;
+      }
+    };
+
+  if (
+    options &&
+    options.immediate === true
+  ) {
+    return await performSave();
+  }
+
+  saveTimer =
+    setTimeout(
+      () => {
+        performSave();
+      },
+      800
+    );
+
+  return true;
 }
-
-let result;
-
-try {
-  result =
-    JSON.parse(text);
-} catch (err) {
-  throw new Error(
-    'Invalid server response: ' +
-    text
-  );
-}
-
-if (
-  !result.ok &&
-  result.error ===
-    'revision_conflict'
-) {
-
-  setSyncStatus('error');
-
-  showToast(
-    '⚠️ הנתונים השתנו ממקור אחר. ' +
-    'השמירה נעצרה כדי למנוע דריסת נתונים. ' +
-    'יש לרענן את הנתונים לפני המשך עריכה.'
-  );
-
-  console.warn(
-    'REVISION CONFLICT',
-    {
-      local:
-        dataRevision,
-      server:
-        result.serverRevision
-    }
-  );
-
-  return;
-}
-
-if (!result.ok) {
-  throw new Error(
-    result.error ||
-    'save_failed'
-  );
-}
-
-dataRevision =
-  Number(result.revision) ||
-  dataRevision;
-
-if (Array.isArray(result.studentBankProfiles)) {
-  studentBankProfiles = result.studentBankProfiles;
-}
-
-/*
-  מעדכנים גם את העותק המקומי
-  עם מספר הגרסה החדש.
-*/
-try {
-  localStorage.setItem(
-    LOCAL_KEY,
-    getPayload()
-  );
-} catch (e) {}
-localSavePending = false;
-externalUpdateNoticeShown = false;
-setSyncStatus('saved');
-
-    } catch(e) {
-      console.error('SAVE ERROR:', e);
-      setSyncStatus('offline');
-    }
-
-  }, 800);
-}
-
 
 async function loadData() {
   // קודם טוענים מקומית
