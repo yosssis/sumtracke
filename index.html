@@ -22754,6 +22754,7 @@ function openAttendanceCenter() {
                 <th>יציאה</th>
                 <th>משך נוכחות</th>
                 <th>סטטוס</th>
+				<th>פעולות</th>
               </tr>
             </thead>
 
@@ -23015,7 +23016,35 @@ function renderAttendanceRows() {
 
       tr.appendChild(td);
     });
+const actionsTd = document.createElement('td');
 
+actionsTd.style.padding = '8px';
+actionsTd.style.whiteSpace = 'nowrap';
+
+const editBtn = document.createElement('button');
+
+editBtn.type = 'button';
+editBtn.textContent = '✏️ עריכה';
+editBtn.className = 'btn-action';
+editBtn.style.color = '#2563eb';
+editBtn.style.margin = '3px';
+
+editBtn.onclick = () => editAttendanceRow(row);
+
+const deleteBtn = document.createElement('button');
+
+deleteBtn.type = 'button';
+deleteBtn.textContent = '🗑️ מחיקה';
+deleteBtn.className = 'btn-action';
+deleteBtn.style.color = '#dc2626';
+deleteBtn.style.margin = '3px';
+
+deleteBtn.onclick = () => deleteAttendanceRow(row);
+
+actionsTd.appendChild(editBtn);
+actionsTd.appendChild(deleteBtn);
+
+tr.appendChild(actionsTd);
     if (row.isOpen) {
       tr.style.background = '#f0fdf4';
     }
@@ -23028,7 +23057,7 @@ function renderAttendanceRows() {
     const tr = document.createElement('tr');
     const td = document.createElement('td');
 
-    td.colSpan = 8;
+    td.colSpan = 9;
     td.textContent = 'לא נמצאו נתוני נוכחות';
     td.style.padding = '30px';
 
@@ -23080,6 +23109,128 @@ function exportAttendanceExcel() {
   XLSX.writeFile(
     workbook,
     'דוח נוכחות.xlsx'
+  );
+}
+	let attendanceSaving = false;
+
+async function saveAttendanceChange(action, row, changes = {}) {
+
+  if (attendanceSaving) return;
+
+  if (!authToken) {
+    alert('יש להתחבר מחדש למערכת');
+    return;
+  }
+
+  attendanceSaving = true;
+
+  try {
+
+    const response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify({
+        action: action,
+        token: authToken,
+        id: row.id,
+        updatedAt: row.updatedAt,
+        ...changes
+      })
+    });
+
+    const data = await response.json();
+
+    if (!data.ok) {
+      throw new Error(data.error || 'הפעולה נכשלה');
+    }
+
+    showToast(
+      action === 'deleteAttendanceRow'
+        ? 'רשומת הנוכחות נמחקה'
+        : 'הנוכחות עודכנה בהצלחה'
+    );
+
+    await loadAttendanceData();
+
+  } catch (error) {
+
+    alert(error.message);
+
+  } finally {
+
+    attendanceSaving = false;
+
+  }
+}
+
+function editAttendanceRow(row) {
+
+  const name = prompt(
+    'שם התלמיד:',
+    row.studentName
+  );
+
+  if (name === null) return;
+
+  const date = prompt(
+    'תאריך לועזי (YYYY-MM-DD):',
+    attendanceDateKey(row.gregorianDate)
+  );
+
+  if (date === null) return;
+
+  const entry = prompt(
+    'שעת כניסה (HH:mm):',
+    String(row.entryTime || '').slice(0, 5)
+  );
+
+  if (entry === null) return;
+
+  const exit = prompt(
+    'שעת יציאה (HH:mm). השאר ריק לנוכחות פעילה:',
+    String(row.exitTime || '').slice(0, 5)
+  );
+
+  if (exit === null) return;
+
+  if (!name.trim()) {
+    alert('חובה להזין שם תלמיד');
+    return;
+  }
+
+  if (!confirm('האם לשמור את השינויים?')) {
+    return;
+  }
+
+  saveAttendanceChange(
+    'updateAttendanceRow',
+    row,
+    {
+      studentName: name.trim(),
+      date: date.trim(),
+      entryTime: entry.trim(),
+      exitTime: exit.trim()
+    }
+  );
+}
+
+function deleteAttendanceRow(row) {
+
+  const approved = confirm(
+    'האם למחוק את רשומת הנוכחות של ' +
+    row.studentName +
+    '\nמתאריך: ' + row.hebrewDate +
+    '\nשעת כניסה: ' + row.entryTime +
+    '\n\nפעולה זו תסיר את הרשומה מהנוכחות.'
+  );
+
+  if (!approved) return;
+
+  saveAttendanceChange(
+    'deleteAttendanceRow',
+    row
   );
 }
 </script>
