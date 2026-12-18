@@ -22706,7 +22706,12 @@ function openAttendanceCenter() {
               id="attendance-to"
               onchange="renderAttendanceRows()">
           </label>
-
+<label>תאריך עברי
+  <select id="attendance-hebrew-date"
+    onchange="renderAttendanceRows()">
+    <option value="">כל התאריכים</option>
+  </select>
+</label>
           <select id="attendance-status"
             onchange="renderAttendanceRows()">
 
@@ -22821,6 +22826,29 @@ async function loadAttendanceData() {
       : [];
 
     attendanceToday = data.today;
+	  const hebrewSelect = document.getElementById(
+  'attendance-hebrew-date'
+);
+
+const previousHebrewDate = hebrewSelect.value;
+
+const hebrewDates = [...new Set(
+  attendanceRows
+    .map(row => row.hebrewDate)
+    .filter(Boolean)
+)];
+
+hebrewSelect.replaceChildren(
+  new Option('כל התאריכים', '')
+);
+
+hebrewDates.forEach(date => {
+  hebrewSelect.add(new Option(date, date));
+});
+
+if (hebrewDates.includes(previousHebrewDate)) {
+  hebrewSelect.value = previousHebrewDate;
+}
 
     renderAttendanceRows();
 
@@ -22873,6 +22901,13 @@ function getFilteredAttendanceRows() {
   ).value;
 
   return attendanceRows.filter(row => {
+	  const hebrewDate = document.getElementById(
+  'attendance-hebrew-date'
+).value;
+
+if (hebrewDate && row.hebrewDate !== hebrewDate) {
+  return false;
+}
 
     const date = attendanceDateKey(
       row.gregorianDate
