@@ -3362,6 +3362,29 @@ body:not(.month-picker-open) .month-back-bar {
 >
   🔑 החלף סיסמה
 </button>
+	  <div style="margin-top:12px; text-align:center;">
+  <button
+    type="button"
+    class="btn-action"
+    onclick="openAttendanceCenter()"
+    style="
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      padding:10px 24px;
+      border:1px solid #8ed9ad;
+      border-radius:12px;
+      background:#effbf4;
+      color:#168a4a;
+      font-family:Heebo;
+      font-size:0.9rem;
+      font-weight:800;
+      cursor:pointer;
+    "
+  >
+    📋 מרכז נוכחות
+  </button>
+</div>
    
   </div>
 <div class="global-search-row">
@@ -22594,6 +22617,435 @@ if (authToken) {
 restoreLoginChangesFromSession();
 } else {
   openInitialLogin();
+}
+	let attendanceRows = [];
+let attendanceToday = '';
+let attendanceTimer = null;
+
+function openAttendanceCenter() {
+
+  let overlay = document.getElementById(
+    'attendance-overlay'
+  );
+
+  if (!overlay) {
+
+    overlay = document.createElement('div');
+    overlay.id = 'attendance-overlay';
+    overlay.className = 'overlay';
+
+    overlay.innerHTML = `
+      <div class="dialog" dir="rtl"
+        style="width:95%;max-width:1200px;
+        max-height:90vh;overflow:auto;">
+
+        <div style="display:flex;
+          justify-content:space-between;
+          align-items:center;">
+
+          <h2>📋 מרכז נוכחות</h2>
+
+          <button class="btn-action"
+            onclick="closeAttendanceCenter()">
+            ✕ סגור
+          </button>
+
+        </div>
+
+        <div style="display:grid;
+          grid-template-columns:
+          repeat(auto-fit,minmax(135px,1fr));
+          gap:10px;margin:15px 0;">
+
+          <div style="background:#eaf8ef;
+            padding:15px;border-radius:12px;
+            text-align:center;color:#168a4a;">
+            נמצאים כרגע
+            <h2 id="attendance-inside">0</h2>
+          </div>
+
+          <div style="background:#edf4ff;
+            padding:15px;border-radius:12px;
+            text-align:center;color:#2563eb;">
+            נכחו היום
+            <h2 id="attendance-arrived">0</h2>
+          </div>
+
+          <div style="background:#fff4e5;
+            padding:15px;border-radius:12px;
+            text-align:center;color:#b45309;">
+            סיימו נוכחות היום
+            <h2 id="attendance-left">0</h2>
+          </div>
+
+          <div style="background:#f3edff;
+            padding:15px;border-radius:12px;
+            text-align:center;color:#7c3aed;">
+            שעות לפי סינון
+            <h2 id="attendance-hours">0:00</h2>
+          </div>
+
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;
+          gap:10px;margin:15px 0;
+          align-items:center;">
+
+          <input id="attendance-search"
+            placeholder="חיפוש תלמיד..."
+            oninput="renderAttendanceRows()">
+
+          <label>מתאריך
+            <input type="date"
+              id="attendance-from"
+              onchange="renderAttendanceRows()">
+          </label>
+
+          <label>עד תאריך
+            <input type="date"
+              id="attendance-to"
+              onchange="renderAttendanceRows()">
+          </label>
+
+          <select id="attendance-status"
+            onchange="renderAttendanceRows()">
+
+            <option value="">כל הסטטוסים</option>
+            <option value="open">נוכחות פעילה</option>
+            <option value="closed">נוכחות שהסתיימה</option>
+
+          </select>
+
+          <button class="btn-action"
+            onclick="loadAttendanceData()">
+            🔄 רענון
+          </button>
+
+          <button class="btn-action"
+            onclick="exportAttendanceExcel()">
+            📥 ייצוא לאקסל
+          </button>
+
+        </div>
+
+        <div id="attendance-summary"
+          style="margin:12px 0;font-weight:700;">
+        </div>
+
+        <div style="overflow-x:auto;">
+
+          <table style="width:100%;
+            border-collapse:collapse;
+            text-align:center;
+            white-space:nowrap;">
+
+            <thead style="background:#f1f5f9;">
+              <tr>
+                <th>מס׳</th>
+                <th>שם תלמיד</th>
+                <th>תאריך עברי</th>
+                <th>תאריך לועזי</th>
+                <th>כניסה</th>
+                <th>יציאה</th>
+                <th>משך נוכחות</th>
+                <th>סטטוס</th>
+              </tr>
+            </thead>
+
+            <tbody id="attendance-table-body">
+            </tbody>
+
+          </table>
+
+        </div>
+
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+  }
+
+  overlay.classList.add('show');
+
+  loadAttendanceData();
+
+  clearInterval(attendanceTimer);
+
+  attendanceTimer = setInterval(
+    loadAttendanceData,
+    30000
+  );
+}
+
+function closeAttendanceCenter() {
+
+  document.getElementById(
+    'attendance-overlay'
+  )?.classList.remove('show');
+
+  clearInterval(attendanceTimer);
+  attendanceTimer = null;
+}
+
+async function loadAttendanceData() {
+
+  if (!authToken) return;
+
+  const summary = document.getElementById(
+    'attendance-summary'
+  );
+
+  summary.textContent = 'טוען נתוני נוכחות...';
+
+  try {
+
+    const response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify({
+        action: 'getAttendanceData',
+        token: authToken
+      })
+    });
+
+    const data = await response.json();
+
+    if (!data.ok) {
+      throw new Error(data.error || 'שגיאה');
+    }
+
+    attendanceRows = Array.isArray(data.rows)
+      ? data.rows
+      : [];
+
+    attendanceToday = data.today;
+
+    renderAttendanceRows();
+
+  } catch (error) {
+
+    summary.textContent =
+      'שגיאה בטעינת נתוני הנוכחות';
+
+    console.error('Attendance:', error);
+  }
+}
+
+function attendanceDateKey(value) {
+
+  const parts = String(value || '').split('/');
+
+  if (parts.length !== 3) return '';
+
+  return parts[2] + '-' +
+    parts[1].padStart(2, '0') + '-' +
+    parts[0].padStart(2, '0');
+}
+
+function attendanceFormatDuration(minutes) {
+
+  minutes = Math.max(
+    0, Math.round(Number(minutes) || 0)
+  );
+
+  return Math.floor(minutes / 60) + ':' +
+    String(minutes % 60).padStart(2, '0');
+}
+
+function getFilteredAttendanceRows() {
+
+  const search = document.getElementById(
+    'attendance-search'
+  ).value.trim().toLowerCase();
+
+  const from = document.getElementById(
+    'attendance-from'
+  ).value;
+
+  const to = document.getElementById(
+    'attendance-to'
+  ).value;
+
+  const status = document.getElementById(
+    'attendance-status'
+  ).value;
+
+  return attendanceRows.filter(row => {
+
+    const date = attendanceDateKey(
+      row.gregorianDate
+    );
+
+    if (search &&
+      !String(row.studentName || '')
+        .toLowerCase().includes(search)) {
+      return false;
+    }
+
+    if (from && date < from) return false;
+    if (to && date > to) return false;
+
+    if (status === 'open' && !row.isOpen) {
+      return false;
+    }
+
+    if (status === 'closed' && row.isOpen) {
+      return false;
+    }
+
+    return true;
+  });
+}
+
+function renderAttendanceRows() {
+
+  const rows = getFilteredAttendanceRows();
+
+  const todayRows = attendanceRows.filter(
+    row => attendanceDateKey(row.gregorianDate)
+      === attendanceDateKey(attendanceToday)
+  );
+
+  const uniqueStudents = list => new Set(
+    list.map(row => row.phone || row.studentName)
+  ).size;
+
+  document.getElementById(
+    'attendance-inside'
+  ).textContent = uniqueStudents(
+    attendanceRows.filter(row => row.isOpen)
+  );
+
+  document.getElementById(
+    'attendance-arrived'
+  ).textContent = uniqueStudents(todayRows);
+
+  document.getElementById(
+    'attendance-left'
+  ).textContent = uniqueStudents(
+    todayRows.filter(row => !row.isOpen)
+  );
+
+  const totalMinutes = rows.reduce(
+    (sum, row) => sum +
+      (Number(row.totalMinutes) || 0),
+    0
+  );
+
+  document.getElementById(
+    'attendance-hours'
+  ).textContent =
+    attendanceFormatDuration(totalMinutes);
+
+  document.getElementById(
+    'attendance-summary'
+  ).textContent =
+    'סה״כ רשומות: ' + rows.length;
+
+  const tbody = document.getElementById(
+    'attendance-table-body'
+  );
+
+  tbody.replaceChildren();
+
+  rows.forEach((row, index) => {
+
+    const tr = document.createElement('tr');
+
+    tr.style.borderBottom = '1px solid #e5e7eb';
+
+    const values = [
+      index + 1,
+      row.studentName,
+      row.hebrewDate,
+      row.gregorianDate,
+      row.entryTime,
+      row.exitTime || '—',
+      row.isOpen
+        ? 'טרם הסתיים'
+        : attendanceFormatDuration(row.totalMinutes),
+      row.isOpen
+        ? '🟢 נוכחות פעילה'
+        : '⚪ הסתיימה'
+    ];
+
+    values.forEach(value => {
+
+      const td = document.createElement('td');
+
+      td.textContent = value ?? '';
+      td.style.padding = '12px 8px';
+
+      tr.appendChild(td);
+    });
+
+    if (row.isOpen) {
+      tr.style.background = '#f0fdf4';
+    }
+
+    tbody.appendChild(tr);
+  });
+
+  if (!rows.length) {
+
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+
+    td.colSpan = 8;
+    td.textContent = 'לא נמצאו נתוני נוכחות';
+    td.style.padding = '30px';
+
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+}
+
+function exportAttendanceExcel() {
+
+  const rows = getFilteredAttendanceRows();
+
+  if (!rows.length) {
+    alert('אין נתונים לייצוא');
+    return;
+  }
+
+  const data = rows.map((row, index) => ({
+
+    'מספר': index + 1,
+    'שם תלמיד': row.studentName,
+    'טלפון': String(row.phone || ''),
+    'תאריך עברי': row.hebrewDate,
+    'תאריך לועזי': row.gregorianDate,
+    'שעת כניסה': row.entryTime,
+    'שעת יציאה': row.exitTime,
+    'סה״כ דקות': row.totalMinutes,
+    'משך נוכחות': row.isOpen
+      ? ''
+      : attendanceFormatDuration(row.totalMinutes),
+    'סטטוס': row.isOpen
+      ? 'פעילה'
+      : 'הסתיימה'
+
+  }));
+
+  const workbook = XLSX.utils.book_new();
+
+  const worksheet = XLSX.utils.json_to_sheet(
+    data
+  );
+
+  XLSX.utils.book_append_sheet(
+    workbook,
+    worksheet,
+    'נוכחות'
+  );
+
+  XLSX.writeFile(
+    workbook,
+    'דוח נוכחות.xlsx'
+  );
 }
 </script>
 </body>
