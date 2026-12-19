@@ -23274,9 +23274,10 @@ async function saveAttendanceChange(
             Number(exitParts[0]) * 60 +
             Number(exitParts[1]);
 
-          updated.totalMinutes =
-            exitMinutes -
-            entryMinutes;
+        updated.totalMinutes =
+  exitMinutes === 0 && entryMinutes > 0
+    ? 1440 - entryMinutes
+    : exitMinutes - entryMinutes;
 
         } else {
 
@@ -23396,12 +23397,30 @@ function editAttendanceRow(row) {
 
   if (
     exit.trim() &&
-    exit.trim() < entry.trim()
+    exit.trim() < entry.trim() &&
+    exit.trim() !== '00:00'
   ) {
     alert(
       'שעת היציאה אינה יכולה להיות לפני שעת הכניסה'
     );
     return;
+  }
+
+  if (exit.trim()) {
+    const [eh, em] = entry.trim().split(':').map(Number);
+    const [xh, xm] = exit.trim().split(':').map(Number);
+
+    const start = eh * 60 + em;
+    let end = xh * 60 + xm;
+
+    if (end === 0 && start > 0) {
+      end = 1440;
+    }
+
+    if (end - start > 120) {
+      alert('משך הנוכחות לא יכול לעלות על שעתיים');
+      return;
+    }
   }
 
   saveAttendanceChange(
