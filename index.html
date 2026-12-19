@@ -22695,21 +22695,20 @@ function openAttendanceCenter() {
             placeholder="חיפוש תלמיד..."
             oninput="renderAttendanceRows()">
 
-          <label>מתאריך
-            <input type="date"
-              id="attendance-from"
-              onchange="renderAttendanceRows()">
-          </label>
-
-          <label>עד תאריך
-            <input type="date"
-              id="attendance-to"
-              onchange="renderAttendanceRows()">
-          </label>
-<label>תאריך עברי
-  <select id="attendance-hebrew-date"
+         
+<label>מתאריך עברי
+  <select
+    id="attendance-hebrew-from"
     onchange="renderAttendanceRows()">
-    <option value="">כל התאריכים</option>
+    <option value="">הכול</option>
+  </select>
+</label>
+
+<label>עד תאריך עברי
+  <select
+    id="attendance-hebrew-to"
+    onchange="renderAttendanceRows()">
+    <option value="">הכול</option>
   </select>
 </label>
           <select id="attendance-status"
@@ -22825,31 +22824,89 @@ async function loadAttendanceData() {
     attendanceRows = Array.isArray(data.rows)
       ? data.rows
       : [];
+	  attendanceToday = data.today;
 
-    attendanceToday = data.today;
-	  const hebrewSelect = document.getElementById(
-  'attendance-hebrew-date'
+const hebrewFrom =
+  document.getElementById(
+    'attendance-hebrew-from'
+  );
+
+const hebrewTo =
+  document.getElementById(
+    'attendance-hebrew-to'
+  );
+
+const previousFrom =
+  hebrewFrom.value;
+
+const previousTo =
+  hebrewTo.value;
+
+const hebrewDates = [
+  ...new Map(
+    attendanceRows
+      .filter(row =>
+        row.hebrewDate &&
+        row.gregorianDate
+      )
+      .map(row => [
+        attendanceDateKey(row.gregorianDate),
+        {
+          key:
+            attendanceDateKey(
+              row.gregorianDate
+            ),
+          label:
+            row.hebrewDate
+        }
+      ])
+  ).values()
+].sort((a, b) =>
+  a.key.localeCompare(b.key)
 );
 
-const previousHebrewDate = hebrewSelect.value;
-
-const hebrewDates = [...new Set(
-  attendanceRows
-    .map(row => row.hebrewDate)
-    .filter(Boolean)
-)];
-
-hebrewSelect.replaceChildren(
-  new Option('כל התאריכים', '')
+hebrewFrom.replaceChildren(
+  new Option('הכול', '')
 );
 
-hebrewDates.forEach(date => {
-  hebrewSelect.add(new Option(date, date));
+hebrewTo.replaceChildren(
+  new Option('הכול', '')
+);
+
+hebrewDates.forEach(item => {
+
+  hebrewFrom.add(
+    new Option(
+      item.label,
+      item.key
+    )
+  );
+
+  hebrewTo.add(
+    new Option(
+      item.label,
+      item.key
+    )
+  );
 });
 
-if (hebrewDates.includes(previousHebrewDate)) {
-  hebrewSelect.value = previousHebrewDate;
+if (
+  hebrewDates.some(
+    item => item.key === previousFrom
+  )
+) {
+  hebrewFrom.value = previousFrom;
 }
+
+if (
+  hebrewDates.some(
+    item => item.key === previousTo
+  )
+) {
+  hebrewTo.value = previousTo;
+}
+
+
 
     renderAttendanceRows();
 
@@ -22885,49 +22942,69 @@ function attendanceFormatDuration(minutes) {
 
 function getFilteredAttendanceRows() {
 
-  const search = document.getElementById(
-    'attendance-search'
-  ).value.trim().toLowerCase();
+  const search =
+    document.getElementById(
+      'attendance-search'
+    ).value
+      .trim()
+      .toLowerCase();
 
-  const from = document.getElementById(
-    'attendance-from'
-  ).value;
+  const hebrewFrom =
+    document.getElementById(
+      'attendance-hebrew-from'
+    ).value;
 
-  const to = document.getElementById(
-    'attendance-to'
-  ).value;
+  const hebrewTo =
+    document.getElementById(
+      'attendance-hebrew-to'
+    ).value;
 
-  const status = document.getElementById(
-    'attendance-status'
-  ).value;
+  const status =
+    document.getElementById(
+      'attendance-status'
+    ).value;
 
   return attendanceRows.filter(row => {
-	  const hebrewDate = document.getElementById(
-  'attendance-hebrew-date'
-).value;
 
-if (hebrewDate && row.hebrewDate !== hebrewDate) {
-  return false;
-}
+    const date =
+      attendanceDateKey(
+        row.gregorianDate
+      );
 
-    const date = attendanceDateKey(
-      row.gregorianDate
-    );
-
-    if (search &&
+    if (
+      search &&
       !String(row.studentName || '')
-        .toLowerCase().includes(search)) {
+        .toLowerCase()
+        .includes(search)
+    ) {
       return false;
     }
 
-    if (from && date < from) return false;
-    if (to && date > to) return false;
-
-    if (status === 'open' && !row.isOpen) {
+    if (
+      hebrewFrom &&
+      date < hebrewFrom
+    ) {
       return false;
     }
 
-    if (status === 'closed' && row.isOpen) {
+    if (
+      hebrewTo &&
+      date > hebrewTo
+    ) {
+      return false;
+    }
+
+    if (
+      status === 'open' &&
+      !row.isOpen
+    ) {
+      return false;
+    }
+
+    if (
+      status === 'closed' &&
+      row.isOpen
+    ) {
       return false;
     }
 
@@ -23113,7 +23190,13 @@ function exportAttendanceExcel() {
 }
 	let attendanceSaving = false;
 
-async function saveAttendanceChange(action, row, changes = {}) {
+
+
+async function saveAttendanceChange(
+  action,
+  row,
+  changes = {}
+) {
 
   if (attendanceSaving) return;
 
@@ -23124,83 +23207,200 @@ async function saveAttendanceChange(action, row, changes = {}) {
 
   attendanceSaving = true;
 
+  const backupRows =
+    attendanceRows.map(item => ({
+      ...item
+    }));
+
   try {
 
-    const response = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain;charset=utf-8'
-      },
-      body: JSON.stringify({
-        action: action,
-        token: authToken,
-        id: row.id,
-        updatedAt: row.updatedAt,
-        ...changes
-      })
-    });
+    if (
+      action ===
+      'deleteAttendanceRow'
+    ) {
 
-    const data = await response.json();
+      attendanceRows =
+        attendanceRows.filter(
+          item =>
+            item.id !== row.id
+        );
+
+      renderAttendanceRows();
+
+    } else {
+
+      const index =
+        attendanceRows.findIndex(
+          item =>
+            item.id === row.id
+        );
+
+      if (index !== -1) {
+
+        const updated = {
+          ...attendanceRows[index]
+        };
+
+        updated.entryTime =
+          changes.entryTime;
+
+        updated.exitTime =
+          changes.exitTime;
+
+        updated.gregorianDate =
+          changes.date
+            .split('-')
+            .reverse()
+            .join('/');
+
+        updated.isOpen =
+          !changes.exitTime;
+
+        if (changes.exitTime) {
+
+          const entryParts =
+            changes.entryTime
+              .split(':');
+
+          const exitParts =
+            changes.exitTime
+              .split(':');
+
+          const entryMinutes =
+            Number(entryParts[0]) * 60 +
+            Number(entryParts[1]);
+
+          const exitMinutes =
+            Number(exitParts[0]) * 60 +
+            Number(exitParts[1]);
+
+          updated.totalMinutes =
+            exitMinutes -
+            entryMinutes;
+
+        } else {
+
+          updated.totalMinutes = 0;
+        }
+
+        attendanceRows[index] =
+          updated;
+
+        renderAttendanceRows();
+      }
+    }
+
+    const response =
+      await fetch(API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type':
+            'text/plain;charset=utf-8'
+        },
+        body: JSON.stringify({
+          action: action,
+          token: authToken,
+          id: row.id,
+          updatedAt:
+            row.updatedAt,
+          ...changes
+        })
+      });
+
+    const data =
+      await response.json();
 
     if (!data.ok) {
-      throw new Error(data.error || 'הפעולה נכשלה');
+      throw new Error(
+        data.error ||
+        'הפעולה נכשלה'
+      );
     }
 
     showToast(
-      action === 'deleteAttendanceRow'
+      action ===
+      'deleteAttendanceRow'
         ? 'רשומת הנוכחות נמחקה'
-        : 'הנוכחות עודכנה בהצלחה'
+        : 'הנוכחות עודכנה'
     );
 
-    await loadAttendanceData();
+    // רענון שקט בלבד,
+    // לא מחכים לו
+    loadAttendanceData();
 
   } catch (error) {
+
+    attendanceRows =
+      backupRows;
+
+    renderAttendanceRows();
 
     alert(error.message);
 
   } finally {
 
     attendanceSaving = false;
-
   }
 }
-
 function editAttendanceRow(row) {
-
-  const name = prompt(
-    'שם התלמיד:',
-    row.studentName
-  );
-
-  if (name === null) return;
 
   const date = prompt(
     'תאריך לועזי (YYYY-MM-DD):',
-    attendanceDateKey(row.gregorianDate)
+    attendanceDateKey(
+      row.gregorianDate
+    )
   );
 
   if (date === null) return;
 
   const entry = prompt(
     'שעת כניסה (HH:mm):',
-    String(row.entryTime || '').slice(0, 5)
+    String(
+      row.entryTime || ''
+    ).slice(0, 5)
   );
 
   if (entry === null) return;
 
+  if (!entry.trim()) {
+    alert(
+      'חובה להזין שעת כניסה'
+    );
+    return;
+  }
+
   const exit = prompt(
-    'שעת יציאה (HH:mm). השאר ריק לנוכחות פעילה:',
-    String(row.exitTime || '').slice(0, 5)
+    'שעת יציאה (HH:mm). השאר ריק אם עדיין נמצא:',
+    String(
+      row.exitTime || ''
+    ).slice(0, 5)
   );
 
   if (exit === null) return;
 
-  if (!name.trim()) {
-    alert('חובה להזין שם תלמיד');
+  const timePattern =
+    /^([01]\d|2[0-3]):[0-5]\d$/;
+
+  if (!timePattern.test(entry.trim())) {
+    alert('שעת הכניסה אינה תקינה');
     return;
   }
 
-  if (!confirm('האם לשמור את השינויים?')) {
+  if (
+    exit.trim() &&
+    !timePattern.test(exit.trim())
+  ) {
+    alert('שעת היציאה אינה תקינה');
+    return;
+  }
+
+  if (
+    exit.trim() &&
+    exit.trim() < entry.trim()
+  ) {
+    alert(
+      'שעת היציאה אינה יכולה להיות לפני שעת הכניסה'
+    );
     return;
   }
 
@@ -23208,14 +23408,12 @@ function editAttendanceRow(row) {
     'updateAttendanceRow',
     row,
     {
-      studentName: name.trim(),
       date: date.trim(),
       entryTime: entry.trim(),
       exitTime: exit.trim()
     }
   );
 }
-
 function deleteAttendanceRow(row) {
 
   const approved = confirm(
