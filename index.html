@@ -23456,9 +23456,10 @@ function deleteAttendanceRow(row) {
     row
   );
 }
-	let attendanceArchiveMonths = [];
+let attendanceArchiveMonths = [];
+let attendanceArchiveRequestVersion = 0;
 
-async function attendanceArchiveRequest(fileId, period) {
+async function attendanceArchiveRequest(fileId, period, month) {
 
   const response = await fetch(API_URL, {
     method: 'POST',
@@ -23468,8 +23469,10 @@ async function attendanceArchiveRequest(fileId, period) {
     body: JSON.stringify({
       action: 'getAttendanceArchive',
       token: authToken,
-     fileId: fileId || '',
-period: period || '1'
+      fileId: fileId || '',
+      period: period || '1',
+      monthKey: month?.key || '',
+      monthLabel: month?.label || ''
     })
   });
 
@@ -23522,6 +23525,7 @@ async function openAttendanceArchive() {
   style="padding:10px;border-radius:10px;
   border:1px solid #ddd;flex:1;">
 
+   <option value="" selected disabled>בחר טווח דוחות</option>
   <option value="1">חודש אחרון</option>
   <option value="3">3 חודשים אחרונים</option>
   <option value="6">6 חודשים אחרונים</option>
@@ -23555,18 +23559,35 @@ async function openAttendanceArchive() {
   const content = document.getElementById(
     'attendance-archive-content'
   );
+  const version = ++attendanceArchiveRequestVersion;
+
+  const period = document.getElementById(
+    'attendance-archive-period'
+  ).value;
+
+  const monthSelect = document.getElementById(
+    'attendance-archive-month'
+  );
+
+  monthSelect.replaceChildren();
+  monthSelect.disabled = true;
+  attendanceArchiveMonths = [];
+
+  if (!period) {
+    content.textContent = 'בחר טווח חודשים כדי להציג את הדוחות.';
+    return;
+  }
 
   content.textContent = 'טוען ארכיון דוחות...';
 
   try {
+    const data = await attendanceArchiveRequest('', period);
 
-    const period = document.getElementById(
-  'attendance-archive-period'
-).value;
-
-const data = await attendanceArchiveRequest('', period);
+    if (version !== attendanceArchiveRequestVersion) return;
 
     attendanceArchiveMonths = data.months || [];
+    monthSelect.disabled = false;
+
 
     const select = document.getElementById(
       'attendance-archive-month'
@@ -23586,7 +23607,9 @@ const data = await attendanceArchiveRequest('', period);
 
   } catch (error) {
 
-    content.textContent = error.message;
+        if (version === attendanceArchiveRequestVersion) {
+      content.textContent = error.message;
+    }
 
   }
 }
@@ -23615,6 +23638,8 @@ function renderAttendanceArchive() {
     'attendance-archive-search'
   ).value.trim().toLowerCase();
 
+    if (select.disabled) return;
+
   content.replaceChildren();
 
  const month = select.value === ''
@@ -23624,7 +23649,7 @@ function renderAttendanceArchive() {
   if (!month) {
 
     content.textContent =
-      'טרם הופקו דוחות נוכחות חודשיים.';
+           'לא נמצאו דוחות בטווח שנבחר.';
 
     return;
   }
@@ -23667,8 +23692,16 @@ function renderAttendanceArchive() {
     'font-weight:700;margin:12px 0;';
 
   status.textContent = month.completed
-    ? 'סטטוס חודשי: הטיפול הסתיים'
+    ? (month.pending || month.organizersPending
+      ? 'סטטוס חודשי: הופק — קיימים מיילים שממתינים לשליחה'
+      : month.review || month.organizersReview
+        ? 'סטטוס חודשי: הופק — נדרש בירור'
+        : 'סטטוס חודשי: הטיפול הסתיים')
     : 'סטטוס חודשי: טרם הסתיים';
+
+  if (month.lastError) {
+    status.textContent += ' — נדרש טיפול; יתבצע ניסיון נוסף';
+  }
 
   content.appendChild(status);
 
@@ -23682,7 +23715,7 @@ function renderAttendanceArchive() {
 
   summary.onclick = () =>
     downloadAttendanceArchiveFile(
-      month.summaryFile, summary
+            month.summaryFile, summary, month
     );
 
   content.appendChild(summary);
@@ -23756,7 +23789,7 @@ function renderAttendanceArchive() {
 
       button.onclick = () =>
         downloadAttendanceArchiveFile(
-          student.fileId, button
+                   student.fileId, button, month
         );
 
       cell.appendChild(button);
@@ -23770,7 +23803,7 @@ function renderAttendanceArchive() {
 
 
 async function downloadAttendanceArchiveFile(
-  fileId, button
+    fileId, button, month
 ) {
 
   if (!fileId) return;
@@ -23783,7 +23816,7 @@ async function downloadAttendanceArchiveFile(
   try {
 
     const data = await attendanceArchiveRequest(
-      fileId
+           fileId, document.getElementById('attendance-archive-period').value, month
     );
 
     const binary = atob(data.base64);
