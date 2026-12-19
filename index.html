@@ -22644,6 +22644,12 @@ function openAttendanceCenter() {
           align-items:center;">
 
           <h2>📋 מרכז נוכחות</h2>
+		  <button class="btn-action"
+  style="background:#eef4ff;color:#2563eb;
+  font-weight:800;"
+  onclick="openAttendanceArchive()">
+  📁 ארכיון דוחות נוכחות
+</button>
 
           <button class="btn-action"
             onclick="closeAttendanceCenter()">
@@ -23449,6 +23455,372 @@ function deleteAttendanceRow(row) {
     'deleteAttendanceRow',
     row
   );
+}
+	let attendanceArchiveMonths = [];
+
+async function attendanceArchiveRequest(fileId, period) {
+
+  const response = await fetch(API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8'
+    },
+    body: JSON.stringify({
+      action: 'getAttendanceArchive',
+      token: authToken,
+     fileId: fileId || '',
+period: period || '1'
+    })
+  });
+
+  const data = await response.json();
+
+  if (!data.ok) {
+    throw new Error(data.error || 'שגיאה');
+  }
+
+  return data;
+}
+
+
+async function openAttendanceArchive() {
+
+  let overlay = document.getElementById(
+    'attendance-archive-overlay'
+  );
+
+  if (!overlay) {
+
+    overlay = document.createElement('div');
+    overlay.id = 'attendance-archive-overlay';
+    overlay.className = 'overlay';
+    overlay.style.zIndex = '10020';
+
+    overlay.innerHTML = `
+      <div class="dialog" dir="rtl"
+        style="width:96%;max-width:1000px;
+        max-height:90vh;overflow:auto;
+        text-align:right;">
+
+        <div style="display:flex;
+          justify-content:space-between;
+          align-items:center;gap:10px;">
+
+          <h2>📁 ארכיון דוחות נוכחות</h2>
+
+          <button class="btn-action"
+            onclick="closeAttendanceArchive()">
+            ✕ סגור
+          </button>
+
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;
+          gap:10px;margin:20px 0;">
+<select id="attendance-archive-period"
+  onchange="openAttendanceArchive()"
+  style="padding:10px;border-radius:10px;
+  border:1px solid #ddd;flex:1;">
+
+  <option value="1">חודש אחרון</option>
+  <option value="3">3 חודשים אחרונים</option>
+  <option value="6">6 חודשים אחרונים</option>
+  <option value="all">כל התקופות</option>
+
+</select>
+          <select id="attendance-archive-month"
+            onchange="renderAttendanceArchive()"
+            style="padding:10px;border-radius:10px;
+            border:1px solid #ddd;flex:1;">
+          </select>
+
+          <input id="attendance-archive-search"
+            placeholder="חיפוש תלמיד..."
+            oninput="renderAttendanceArchive()"
+            style="padding:10px;border-radius:10px;
+            border:1px solid #ddd;flex:1;">
+        </div>
+
+        <div id="attendance-archive-content">
+        </div>
+
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+  }
+
+  overlay.classList.add('show');
+
+  const content = document.getElementById(
+    'attendance-archive-content'
+  );
+
+  content.textContent = 'טוען ארכיון דוחות...';
+
+  try {
+
+    const period = document.getElementById(
+  'attendance-archive-period'
+).value;
+
+const data = await attendanceArchiveRequest('', period);
+
+    attendanceArchiveMonths = data.months || [];
+
+    const select = document.getElementById(
+      'attendance-archive-month'
+    );
+
+    select.replaceChildren();
+
+    attendanceArchiveMonths.forEach((month, index) => {
+
+      select.add(
+        new Option(month.label, String(index))
+      );
+
+    });
+
+    renderAttendanceArchive();
+
+  } catch (error) {
+
+    content.textContent = error.message;
+
+  }
+}
+
+
+function closeAttendanceArchive() {
+
+  document.getElementById(
+    'attendance-archive-overlay'
+  )?.classList.remove('show');
+
+}
+
+
+function renderAttendanceArchive() {
+
+  const content = document.getElementById(
+    'attendance-archive-content'
+  );
+
+  const select = document.getElementById(
+    'attendance-archive-month'
+  );
+
+  const search = document.getElementById(
+    'attendance-archive-search'
+  ).value.trim().toLowerCase();
+
+  content.replaceChildren();
+
+ const month = select.value === ''
+  ? null
+  : attendanceArchiveMonths[Number(select.value)];
+
+  if (!month) {
+
+    content.textContent =
+      'טרם הופקו דוחות נוכחות חודשיים.';
+
+    return;
+  }
+
+  const cards = document.createElement('div');
+
+  cards.style.cssText =
+    'display:grid;grid-template-columns:' +
+    'repeat(3,1fr);gap:8px;margin-bottom:15px;';
+
+  [
+    ['נשלחו', month.sent, '#eaf8ef', '#168a4a'],
+    ['ממתינים', month.pending, '#fff4e5', '#b45309'],
+    ['דורשים בירור', month.review, '#fff1f2', '#be123c']
+  ].forEach(item => {
+
+    const card = document.createElement('div');
+
+    card.style.cssText =
+      'padding:15px;text-align:center;' +
+      'border-radius:12px;background:' +
+      item[2] + ';color:' + item[3];
+
+    const label = document.createElement('div');
+    label.textContent = item[0];
+
+    const number = document.createElement('h2');
+    number.textContent = item[1];
+
+    card.append(label, number);
+    cards.appendChild(card);
+
+  });
+
+  content.appendChild(cards);
+
+  const status = document.createElement('p');
+
+  status.style.cssText =
+    'font-weight:700;margin:12px 0;';
+
+  status.textContent = month.completed
+    ? 'סטטוס חודשי: הטיפול הסתיים'
+    : 'סטטוס חודשי: טרם הסתיים';
+
+  content.appendChild(status);
+
+  const summary = document.createElement('button');
+
+  summary.className = 'btn-action';
+  summary.textContent = '📥 הורדת דוח Excel מרוכז';
+  summary.style.marginBottom = '18px';
+
+  summary.disabled = !month.summaryFile;
+
+  summary.onclick = () =>
+    downloadAttendanceArchiveFile(
+      month.summaryFile, summary
+    );
+
+  content.appendChild(summary);
+
+  const wrap = document.createElement('div');
+  wrap.style.overflowX = 'auto';
+
+  const table = document.createElement('table');
+
+  table.style.cssText =
+    'width:100%;border-collapse:collapse;' +
+    'text-align:center;white-space:nowrap;';
+
+  const head = table.createTHead();
+  const header = head.insertRow();
+
+  [
+    'מס׳',
+    'שם תלמיד',
+    'ימי נוכחות',
+    'סה״כ שעות',
+    'סטטוס מייל',
+    'דוח אישי'
+  ].forEach(text => {
+
+    const th = document.createElement('th');
+
+    th.textContent = text;
+    th.style.cssText =
+      'padding:10px;background:#f1f5f9;';
+
+    header.appendChild(th);
+
+  });
+
+  const body = table.createTBody();
+
+  month.students
+    .filter(student =>
+      student.name.toLowerCase().includes(search)
+    )
+    .forEach((student, index) => {
+
+      const row = body.insertRow();
+
+      [
+        index + 1,
+        student.name,
+        student.days,
+        student.hours,
+        student.status
+      ].forEach(value => {
+
+        const cell = row.insertCell();
+
+        cell.textContent = value;
+        cell.style.cssText =
+          'padding:10px;border-bottom:1px solid #eee;';
+
+      });
+
+      const cell = row.insertCell();
+      const button = document.createElement('button');
+
+      button.className = 'btn-action';
+      button.textContent = student.fileId
+        ? '📥 הורדה'
+        : 'טרם הופק';
+
+      button.disabled = !student.fileId;
+
+      button.onclick = () =>
+        downloadAttendanceArchiveFile(
+          student.fileId, button
+        );
+
+      cell.appendChild(button);
+
+    });
+
+  wrap.appendChild(table);
+  content.appendChild(wrap);
+
+}
+
+
+async function downloadAttendanceArchiveFile(
+  fileId, button
+) {
+
+  if (!fileId) return;
+
+  const originalText = button.textContent;
+
+  button.disabled = true;
+  button.textContent = 'מוריד...';
+
+  try {
+
+    const data = await attendanceArchiveRequest(
+      fileId
+    );
+
+    const binary = atob(data.base64);
+
+    const bytes = Uint8Array.from(
+      binary,
+      char => char.charCodeAt(0)
+    );
+
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = data.name;
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    setTimeout(() =>
+      URL.revokeObjectURL(url), 1000
+    );
+
+  } catch (error) {
+
+    alert(error.message);
+
+  } finally {
+
+    button.disabled = false;
+    button.textContent = originalText;
+
+  }
 }
 </script>
 </body>
