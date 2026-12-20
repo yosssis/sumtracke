@@ -3307,6 +3307,59 @@ body:not(.month-picker-open) .month-back-bar {
     grid-column: 1 / -1;
   }
 }
+	  .kollel-switch {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0 4px;
+}
+
+.kollel-switch .btn-action {
+  padding: 9px 18px;
+  font-weight: 800;
+  border-radius: 12px;
+}
+
+.kollel-switch .kollel-active {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+#har-amor-status {
+  display: none;
+  margin: 12px auto;
+  text-align: center;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+body.har-amor:not(.har-amor-ready) #har-amor-status {
+  display: block;
+}
+
+body.har-amor #extra-expense-summary-card,
+body.har-amor .external-links-dock,
+body.har-amor [onclick="openAttendanceCenter()"],
+body.har-amor #ten-days-toggle,
+body.har-amor #hanukkah-toggle,
+body.har-amor #extras-report-btn,
+body.har-amor [onclick="openPhoneAdmins()"],
+body.har-amor #email-quota-card,
+body.har-amor #login-changes-dock,
+body.har-amor #login-changes-panel {
+  display: none !important;
+}
+
+body.har-amor:not(.har-amor-ready) .global-search-row,
+body.har-amor:not(.har-amor-ready) .month-picker-title,
+body.har-amor:not(.har-amor-ready) .tabs-outer,
+body.har-amor:not(.har-amor-ready) .month-back-bar,
+body.har-amor:not(.har-amor-ready) .main-workspace,
+body.har-amor:not(.har-amor-ready) .side-actions-dock {
+  display: none !important;
+}
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -3362,6 +3415,21 @@ body:not(.month-picker-open) .month-back-bar {
 >
   🔑 החלף סיסמה
 </button>
+	  <nav class="kollel-switch" aria-label="בחירת כולל">
+  <button id="kollel-lev-torah" class="btn-action" type="button"
+          onclick="switchKollel(false)">
+    כולל לב תורה
+  </button>
+
+  <button id="kollel-har-amor" class="btn-action" type="button"
+          onclick="switchKollel(true)">
+    כולל הר אמור
+  </button>
+</nav>
+
+<div id="har-amor-status" role="status">
+  טוען את כרטיסי כולל הר אמור...
+</div>
 	  <div style="margin-top:12px; text-align:center;">
   <button
     type="button"
@@ -6146,7 +6214,74 @@ margin:12px auto 0;
 </div>
 </div>
 <script>
-  let bankBranchesData = [];
+const IS_HAR_AMOR = new URLSearchParams(location.search).get('kollel') === 'har-amor';
+const HAR_AMOR_SCOPE = 'har-amor';
+const HAR_AMOR_TITLE = 'כולל הר אמור';
+
+let kollelActiveSaves = 0;
+let kollelSaveScheduled = false;
+
+document.body.classList.toggle('har-amor', IS_HAR_AMOR);
+
+const currentKollelButton = document.getElementById(
+  IS_HAR_AMOR ? 'kollel-har-amor' : 'kollel-lev-torah'
+);
+
+currentKollelButton.classList.add('kollel-active');
+currentKollelButton.setAttribute('aria-current', 'page');
+
+if (IS_HAR_AMOR) {
+  document.getElementById('main-title').value = HAR_AMOR_TITLE;
+  document.getElementById('main-title').readOnly = true;
+  document.title = HAR_AMOR_TITLE;
+}
+
+function switchKollel(toHarAmor) {
+  if (toHarAmor === IS_HAR_AMOR) return;
+
+  if (localSavePending || kollelSaveScheduled || kollelActiveSaves > 0) {
+    showToast('⚠️ יש שינויים שעדיין לא נשמרו. המתן לסיום השמירה.');
+    return;
+  }
+
+  const url = new URL(window.location.href);
+
+  if (toHarAmor) {
+    url.searchParams.set('kollel', HAR_AMOR_SCOPE);
+  } else {
+    url.searchParams.delete('kollel');
+  }
+
+  window.location.assign(url.href);
+}
+
+function kollelFetch(url, options) {
+  if (!IS_HAR_AMOR) return fetch(url, options);
+
+  const body = JSON.parse(options.body);
+
+  if (typeof body.action !== 'string') {
+    throw new Error('missing_action');
+  }
+
+  body.action = 'harAmor:' + body.action;
+
+  return fetch(url, {
+    ...options,
+    body: JSON.stringify(body)
+  });
+}
+
+function verifyHarAmorResponse(result) {
+  if (IS_HAR_AMOR && result.ok && (
+    result.kollel !== HAR_AMOR_SCOPE ||
+    (result.data && result.data._kollel !== HAR_AMOR_SCOPE)
+  )) {
+    throw new Error('kollel_data_mismatch');
+  }
+}
+
+let bankBranchesData = [];
 let bankBranchesLoaded = false;
 let bankBranchesLoadingPromise = null;
 
@@ -6389,7 +6524,7 @@ function populateBranchOptions(
 
   let months = [{ id: 1, name: defaultMonthName(), rows: [] }];
   let activeId = 1;
-  const ACTIVE_MONTH_KEY = 'sumtracker_active_month';
+const ACTIVE_MONTH_KEY = IS_HAR_AMOR ? 'sumtracker_active_month_har_amor' : 'sumtracker_active_month';
   let monthDetailsOpen = false;
 
 function showMonthPicker() {
@@ -6600,7 +6735,7 @@ async function submitChangePassword() {
  try {
   showToast('🔄 מעדכן סיסמה...');
 
-  const response = await fetch(API_URL, {
+  const response = await kollelFetch(API_URL, {
     method: 'POST',
     body: JSON.stringify({
       action: 'changePassword',
@@ -10690,7 +10825,7 @@ if (file.size > MAX_FILE_SIZE) {
       reader.readAsDataURL(file);
     });
 
-    const response = await fetch(API_URL, {
+    const response = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -10882,7 +11017,7 @@ async function deleteDocument(fileId) {
     }
 
     try {
-      const response = await fetch(API_URL, {
+      const response = await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
         body: JSON.stringify({
@@ -11761,7 +11896,7 @@ function exportSpecialMonthlyExcel() {
 
   XLSX.writeFile(
     workbook,
-    `דוח_קבוצה_מיוחדת_${safeMonthName}.xlsx`
+  `${IS_HAR_AMOR ? "הר_אמור_" : ""}דוח_קבוצה_מיוחדת_${safeMonthName}.xlsx`
   );
 
   showToast(
@@ -12062,7 +12197,7 @@ if (approvalFile) {
       );
 
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
 
@@ -13691,7 +13826,7 @@ function exportMasavExcelNow(
 
   XLSX.writeFile(
     workbook,
-    `טופס_מסב_${safeMonthName}.xlsx`
+   `${IS_HAR_AMOR ? "הר_אמור_" : ""}טופס_מסב_${safeMonthName}.xlsx`
   );
 
   registerMasavExport(
@@ -14619,7 +14754,7 @@ async function refreshOnlineUsers() {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
 
@@ -14789,7 +14924,7 @@ function stopOnlineUsers() {
 function notifyOnlineLogout(token) {
   if (!token) return;
 
-  fetch(API_URL, {
+  kollelFetch(API_URL, {
     method: 'POST',
     redirect: 'follow',
 
@@ -14813,15 +14948,16 @@ function startApp() {
   showMonthPicker();
 
 loadData();
-loadTenDaysStatus();
+if (!IS_HAR_AMOR) {
+  loadTenDaysStatus();
   loadHanukkahStatus();
-startOnlineUsers();
-  syncTimer = setInterval(() => {
+}
+startOnlineUsers();  syncTimer = setInterval(() => {
     refreshPhoneUpdatesOnly();
   }, 5000);
 
   if (
-    sessionStorage.getItem(
+   !IS_HAR_AMOR && sessionStorage.getItem(
       'kesherRefreshCustomerTab'
     ) === '1'
   ) {
@@ -15205,7 +15341,7 @@ showLoginChanges(lastLoginChangesInfo);
   clearTimeout(loginChangesTimer);
 if (authToken) {
 try {
-      const response = await fetch(API_URL, {
+      const response = await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
         body: JSON.stringify({
@@ -15246,7 +15382,7 @@ try {
   try {
     showToast('🔐 בודק הרשאה...');
 
-    const response = await fetch(API_URL, {
+    const response = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -15356,7 +15492,7 @@ if (cancelBtn) {
     if (wasInitialLogin) {
   startApp();
 }
-if (result.loginInfo) {
+if (!IS_HAR_AMOR && result.loginInfo) {
 
   lastLoginChangesInfo =
     result.loginInfo;
@@ -15408,7 +15544,7 @@ if (result.loginInfo) {
   // ── DRIVE SYNC ────────────────────────────────────────
   const API_URL = 'https://script.google.com/macros/s/AKfycbxJb1_AFLWh8axOKQoDvz0RPsHGwKPdu-YnROHLeKNoch-bQf1b3kyidbwrwWJPBSxs/exec';
 	async function refreshEmailQuotaStatus() {
-  if (!authToken) return;
+  if (IS_HAR_AMOR || !authToken) return;
 
   const card =
     document.getElementById(
@@ -15431,7 +15567,7 @@ if (result.loginInfo) {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         headers: {
           'Content-Type':
@@ -15585,7 +15721,7 @@ async function loadEmailLog() {
 
   try {
     const response =
-      await fetch(
+      await kollelFetch(
         API_URL,
         {
           method: 'POST',
@@ -15713,7 +15849,7 @@ async function loadEmailLog() {
 }
 
 	
-  const LOCAL_KEY = 'sumtracker_v1';
+  const LOCAL_KEY = IS_HAR_AMOR ? 'sumtracker_v1_har_amor' : 'sumtracker_v1';
   let saveTimer = null;
 let isSyncing = false;
 let dataRevision = 0;
@@ -15780,7 +15916,7 @@ async function loadTenDaysStatus() {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
 
@@ -15838,7 +15974,7 @@ function toggleTenDays() {
 
     try {
       const response =
-        await fetch(API_URL, {
+        await kollelFetch(API_URL, {
           method: 'POST',
           redirect: 'follow',
 
@@ -15945,7 +16081,7 @@ async function loadHanukkahStatus() {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
 
@@ -16003,7 +16139,7 @@ function toggleHanukkah() {
 
     try {
       const response =
-        await fetch(API_URL, {
+        await kollelFetch(API_URL, {
           method: 'POST',
           redirect: 'follow',
 
@@ -16067,7 +16203,7 @@ if (hanukkahEnabled) {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         headers: {
           'Content-Type':
@@ -16151,7 +16287,7 @@ async function savePhoneAdmins() {
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         headers: {
           'Content-Type':
@@ -16195,8 +16331,9 @@ async function savePhoneAdmins() {
   }
 }
 function getPayload() {
-  return JSON.stringify({
-    months,
+ return JSON.stringify({
+  ...(IS_HAR_AMOR ? {_kollel: HAR_AMOR_SCOPE} : {}),
+  months,
     activeId,
     nextMonthId,
     extraExpenses,
@@ -16250,6 +16387,9 @@ function normalizeHebrewMonthName(name) {
 }
 
 function applyPayload(d) {
+	  if (IS_HAR_AMOR ? d._kollel !== HAR_AMOR_SCOPE : Boolean(d._kollel)) {
+    throw new Error('kollel_data_mismatch');
+  }
   studentBankProfiles = Array.isArray(d.studentBankProfiles)
     ? d.studentBankProfiles : [];
   if (
@@ -16318,8 +16458,8 @@ if (Array.isArray(d.masavBatches)) {
 }
 updateRecycleBinButton();
 updateMasavApprovalButton();
-if (d.title) {
-  document.getElementById('main-title').value = d.title;
+if (IS_HAR_AMOR || d.title) {
+  document.getElementById('main-title').value = IS_HAR_AMOR ? HAR_AMOR_TITLE : d.title;
 }
 
 renderExtraExpenses();
@@ -16347,7 +16487,7 @@ renderExtraExpenses();
 
   try {
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         redirect: 'follow',
 
@@ -16406,7 +16546,8 @@ async function saveData(
   auditDetails = '',
   options = {}
 ) {
-  localSavePending = true;
+  if (IS_HAR_AMOR && !document.body.classList.contains('har-amor-ready')) return false;
+localSavePending = true;
 
   const payload =
     getPayload();
@@ -16427,6 +16568,7 @@ async function saveData(
   } catch (e) {}
 
   clearTimeout(saveTimer);
+	kollelSaveScheduled = false;
 
   const performSave =
     async () => {
@@ -16442,10 +16584,10 @@ async function saveData(
       setSyncStatus(
         'saving'
       );
-
+kollelActiveSaves++;
       try {
         const response =
-          await fetch(
+          await kollelFetch(
             API_URL,
             {
               method:
@@ -16516,7 +16658,7 @@ async function saveData(
             text
           );
         }
-
+          verifyHarAmorResponse(result);
         if (
           !result.ok &&
           result.error ===
@@ -16601,8 +16743,10 @@ async function saveData(
           'offline'
         );
 
-        return false;
-      }
+      return false;
+} finally {
+  kollelActiveSaves--;
+}
     };
 
   if (
@@ -16612,9 +16756,12 @@ async function saveData(
     return await performSave();
   }
 
+
+  kollelSaveScheduled = true;
   saveTimer =
     setTimeout(
       () => {
+        kollelSaveScheduled = false;
         performSave();
       },
       800
@@ -16627,7 +16774,8 @@ async function loadData() {
   // קודם טוענים מקומית
   try {
     const raw = localStorage.getItem(LOCAL_KEY);
-    if (raw) applyPayload(JSON.parse(raw));
+   if (raw && !IS_HAR_AMOR) applyPayload(JSON.parse(raw));
+	  
   } catch(e) {}
 
   renderTabs();
@@ -16638,7 +16786,7 @@ async function loadData() {
 
   try {
 const response =
-  await fetch(API_URL, {
+  await kollelFetch(API_URL, {
     method: 'POST',
     body: JSON.stringify({
       action: 'getData',
@@ -16648,6 +16796,7 @@ const response =
 
 const result =
   await response.json();
+	  verifyHarAmorResponse(result);
 
 if (!result.ok) {
   if (result.error === 'unauthorized') {
@@ -16678,18 +16827,27 @@ const d = result.data;
       updateNameSuggestions();
     }
 
-    setSyncStatus('saved');
+    if (IS_HAR_AMOR) {
+  if (!d || !Array.isArray(d.months)) throw new Error('har_amor_invalid_data');
+  document.body.classList.add('har-amor-ready');
+}
+setSyncStatus('saved');
 
   } catch(e) {
     console.error('LOAD ERROR:', e);
-    setSyncStatus('offline');
+      setSyncStatus('offline');
+    if (IS_HAR_AMOR) {
+      document.getElementById('har-amor-status').textContent =
+        'לא ניתן לטעון את כולל הר אמור. בדוק שהאחסון הוגדר וגרסת השרת פורסמה, ואז רענן את הדף.';
+    }
   }
     undoCommittedState = getUndoState();
 }
 async function refreshPhoneUpdatesOnly() {
+  if (IS_HAR_AMOR && !document.body.classList.contains('har-amor-ready')) return;
   try {
    const response =
-  await fetch(API_URL, {
+  await kollelFetch(API_URL, {
     method: 'POST',
     body: JSON.stringify({
       action: 'getData',
@@ -16699,6 +16857,7 @@ async function refreshPhoneUpdatesOnly() {
 
 const result =
   await response.json();
+	  verifyHarAmorResponse(result);
 
 if (!result.ok) {
   if (result.error === 'unauthorized') {
@@ -16937,7 +17096,7 @@ async function sendMonthlyEmailNow(includeMarked) {
   try {
     showToast('שולח מייל...');
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -17030,7 +17189,7 @@ async function sendAnnualEmailNow(includeMarked) {
   try {
     showToast('שולח דוח שנתי...');
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -17455,7 +17614,7 @@ if (tempEmailType === 'extraExpense') {
   try {
     showToast('שולח הוצאה במייל...');
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -17530,7 +17689,7 @@ if (tempEmailType === 'extraExpense') {
       'שולח הוצאות מזדמנות במייל...'
     );
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
 
@@ -17669,7 +17828,7 @@ const monthToSend = {
   try {
     showToast('שולח מייל...');
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -17721,7 +17880,7 @@ async function sendTempAnnualEmailNow(includeMarked) {
   try {
     showToast('שולח דוח שנתי...');
 
-    const res = await fetch(API_URL, {
+    const res = await kollelFetch(API_URL, {
       method: 'POST',
       redirect: 'follow',
       body: JSON.stringify({
@@ -20729,7 +20888,7 @@ async function kesherApi(action, payload = {}) {
   let result;
 
   try {
-    response = await fetch(API_URL, {
+    response = await kollelFetch(API_URL, {
       method: 'POST',
 
       headers: {
@@ -22614,7 +22773,7 @@ if (authToken) {
   }
 
   startApp();
-restoreLoginChangesFromSession();
+if (!IS_HAR_AMOR) restoreLoginChangesFromSession();
 } else {
   openInitialLogin();
 }
@@ -22810,7 +22969,7 @@ async function loadAttendanceData() {
 
   try {
 
-    const response = await fetch(API_URL, {
+    const response = await kollelFetch(API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain;charset=utf-8'
@@ -23298,7 +23457,7 @@ async function saveAttendanceChange(
     }
 
     const response =
-      await fetch(API_URL, {
+      await kollelFetch(API_URL, {
         method: 'POST',
         headers: {
           'Content-Type':
@@ -23461,7 +23620,7 @@ let attendanceArchiveRequestVersion = 0;
 
 async function attendanceArchiveRequest(fileId, period, month) {
 
-  const response = await fetch(API_URL, {
+  const response = await kollelFetch(API_URL, {
     method: 'POST',
     headers: {
       'Content-Type': 'text/plain;charset=utf-8'
