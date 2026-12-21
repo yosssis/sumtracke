@@ -6785,7 +6785,7 @@ function expireAuth() {
   document
     .getElementById('idle-warning-overlay')
     ?.classList.remove('show');
-
+closeAttendanceHistory();
   resetKesherCenterState();
 }
 
@@ -22809,7 +22809,11 @@ function openAttendanceCenter() {
   onclick="openAttendanceArchive()">
   📁 ארכיון דוחות נוכחות
 </button>
-
+<button class="btn-action"
+  style="background:#f3edff;color:#7c3aed;font-weight:800;"
+  onclick="openAttendanceHistory()">
+  📜 היסטוריית שינויים
+</button>
           <button class="btn-action"
             onclick="closeAttendanceCenter()">
             ✕ סגור
@@ -22946,7 +22950,260 @@ function openAttendanceCenter() {
     30000
   );
 }
+// ===== חלון היסטוריית שינויים בנוכחות =====
+async function openAttendanceHistory() {
+  if (!authToken || IS_HAR_AMOR) return;
 
+  closeAttendanceHistory();
+
+  const requestToken = authToken;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'attendance-history-overlay';
+  overlay.className = 'overlay';
+  overlay.style.zIndex = '10020';
+
+  overlay.innerHTML = `
+    <div class="dialog" dir="rtl"
+      style="width:96%;max-width:1200px;max-height:90vh;
+      overflow:auto;text-align:right;">
+
+      <div style="display:flex;justify-content:space-between;
+        align-items:center;gap:10px;flex-wrap:wrap;">
+
+        <h2>📜 היסטוריית שינויים בנוכחות</h2>
+
+        <button class="btn-action"
+          onclick="closeAttendanceHistory()">
+          ✕ סגור
+        </button>
+      </div>
+
+      <div style="display:flex;gap:10px;flex-wrap:wrap;
+        align-items:center;margin:18px 0;">
+
+        <input id="attendance-history-search" type="search"
+          placeholder="חיפוש תלמיד..."
+          style="padding:9px;border:1px solid #ddd;border-radius:8px;">
+
+        <label>מתאריך עברי
+          <select id="attendance-history-from">
+            <option value="">הכול</option>
+          </select>
+        </label>
+
+        <label>עד תאריך עברי
+          <select id="attendance-history-to">
+            <option value="">הכול</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="attendance-history-status" style="margin:10px 0;"
+        aria-live="polite">
+        טוען היסטוריית שינויים...
+      </div>
+
+      <div style="overflow:auto;">
+        <table style="width:100%;border-collapse:collapse;text-align:right;">
+          <thead style="background:#f3f4f6;">
+            <tr>
+              <th>מועד השינוי</th>
+              <th>תלמיד</th>
+              <th>סוג פעולה</th>
+              <th>תאריך נוכחות</th>
+              <th>לפני השינוי</th>
+              <th>אחרי השינוי</th>
+            </tr>
+          </thead>
+
+          <tbody id="attendance-history-body"></tbody>
+        </table>
+      </div>
+    </div>`;
+
+  document.body.appendChild(overlay);
+  overlay.classList.add('show');
+
+  const search = overlay.querySelector('#attendance-history-search');
+  const from = overlay.querySelector('#attendance-history-from');
+  const to = overlay.querySelector('#attendance-history-to');
+  const status = overlay.querySelector('#attendance-history-status');
+  const tbody = overlay.querySelector('#attendance-history-body');
+
+  function dateLabel(item) {
+    if (!item) return '—';
+
+    return item.hebrewDate ||
+      item.gregorianDate || '—';
+  }
+
+  function describe(item) {
+    if (!item) return '—';
+
+    return 'כניסה: ' + (item.entryTime || '—') +
+      '\nיציאה: ' + (item.exitTime || '—') +
+      '\nסה״כ: ' + (item.exitTime
+        ? attendanceFormatDuration(item.totalMinutes)
+        : '—');
+  }
+
+  try {
+    const response = await kollelFetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify({
+        action: 'getAttendanceHistory',
+        token: requestToken
+      })
+    });
+
+    const data = await response.json();
+
+    if (!overlay.isConnected ||
+        authToken !== requestToken) {
+      return;
+    }
+
+    if (!data.ok) {
+      throw new Error(data.error || 'שגיאה בטעינה');
+    }
+
+    const rows = Array.isArray(data.rows)
+      ? data.rows : [];
+
+    const dates = new Map();
+
+    rows.forEach(row => {
+      [row.before, row.after].forEach(item => {
+        if (!item) return;
+
+        const key = attendanceDateKey(
+          item.gregorianDate
+        );
+
+        if (key) dates.set(key, dateLabel(item));
+      });
+    });
+
+    [...dates.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .forEach(([key, label]) => {
+        from.add(new Option(label, key));
+        to.add(new Option(label, key));
+      });
+
+    function render() {
+      const term = search.value.trim().toLowerCase();
+      const start = from.value;
+      const end = to.value;
+
+      tbody.replaceChildren();
+
+      if (start && end && start > end) {
+        status.textContent = 'טווח התאריכים אינו תקין';
+        return;
+      }
+
+      const filtered = rows.filter(row => {
+        if (term && !String(row.studentName || '')
+          .toLowerCase().includes(term)) {
+          return false;
+        }
+
+        if (!start && !end) return true;
+
+        return [row.before, row.after].some(item => {
+          if (!item) return false;
+
+          const date = attendanceDateKey(
+            item.gregorianDate
+          );
+
+          return date &&
+            (!start || date >= start) &&
+            (!end || date <= end);
+        });
+      });
+
+      status.textContent = filtered.length
+        ? 'סה״כ שינויים: ' + filtered.length
+        : 'לא נמצאו שינויים לפי הסינון';
+
+      filtered.forEach(row => {
+        const tr = document.createElement('tr');
+
+        tr.style.borderBottom = '1px solid #e5e7eb';
+
+        const changedDate = row.before && row.after &&
+          row.before.gregorianDate !== row.after.gregorianDate;
+
+        const date = changedDate
+          ? 'מ: ' + dateLabel(row.before) +
+            '\nל: ' + dateLabel(row.after)
+          : dateLabel(row.after || row.before);
+
+        const action = row.action === 'עריכה'
+          ? 'עריכה ידנית'
+          : row.action === 'מחיקה'
+            ? 'מחיקה ידנית'
+            : row.action;
+
+        [
+          row.actionAt,
+          row.studentName,
+          action,
+          date,
+          describe(row.before),
+          describe(row.after)
+
+        ].forEach((value, index) => {
+          const td = document.createElement('td');
+
+          td.textContent = value || '—';
+          td.style.padding = '12px 8px';
+          td.style.whiteSpace = 'pre-line';
+          td.style.verticalAlign = 'top';
+
+          if (index === 4) {
+            td.style.background = '#fff7ed';
+          }
+
+          if (index === 5) {
+            td.style.background = '#f0fdf4';
+          }
+
+          tr.appendChild(td);
+        });
+
+        tbody.appendChild(tr);
+      });
+    }
+
+    search.addEventListener('input', render);
+    from.addEventListener('change', render);
+    to.addEventListener('change', render);
+
+    render();
+
+  } catch (error) {
+
+    if (overlay.isConnected) {
+      status.textContent =
+        'שגיאה בטעינת היסטוריית הנוכחות. נסו לפתוח שוב.';
+    }
+
+    console.error('Attendance history:', error);
+  }
+}
+
+function closeAttendanceHistory() {
+  document.getElementById(
+    'attendance-history-overlay'
+  )?.remove();
+}
 function closeAttendanceCenter() {
 
   document.getElementById(
