@@ -22920,7 +22920,7 @@ function openAttendanceCenter() {
                 <th>תאריך לועזי</th>
                 <th>כניסה</th>
                 <th>יציאה</th>
-                <th>משך נוכחות</th>
+            <th>משך מזוכה</th>
                 <th>סטטוס</th>
 				<th>פעולות</th>
               </tr>
@@ -23453,7 +23453,7 @@ function renderAttendanceRows() {
   document.getElementById(
     'attendance-inside'
   ).textContent = uniqueStudents(
-    attendanceRows.filter(row => row.isOpen)
+     todayRows.filter(row => row.isOpen)
   );
 
   document.getElementById(
@@ -23502,10 +23502,10 @@ function renderAttendanceRows() {
       row.entryTime,
       row.exitTime || '—',
       row.isOpen
-        ? 'טרם הסתיים'
+              ? '—'
         : attendanceFormatDuration(row.totalMinutes),
       row.isOpen
-        ? '🟢 נוכחות פעילה'
+               ? (attendanceDateKey(row.gregorianDate) === attendanceDateKey(attendanceToday) ? '🟢 פתוחה היום' : '⚠️ חסרה יציאה')
         : '⚪ הסתיימה'
     ];
 
@@ -23548,7 +23548,7 @@ actionsTd.appendChild(deleteBtn);
 
 tr.appendChild(actionsTd);
     if (row.isOpen) {
-      tr.style.background = '#f0fdf4';
+        tr.style.background = attendanceDateKey(row.gregorianDate) === attendanceDateKey(attendanceToday) ? '#f0fdf4' : '#fffbeb';
     }
 
     tbody.appendChild(tr);
@@ -23587,11 +23587,11 @@ function exportAttendanceExcel() {
     'שעת כניסה': row.entryTime,
     'שעת יציאה': row.exitTime,
     'סה״כ דקות': row.totalMinutes,
-    'משך נוכחות': row.isOpen
+        'משך מזוכה': row.isOpen
       ? ''
       : attendanceFormatDuration(row.totalMinutes),
     'סטטוס': row.isOpen
-      ? 'פעילה'
+          ? (attendanceDateKey(row.gregorianDate) === attendanceDateKey(attendanceToday) ? 'פתוחה היום' : 'חסרה יציאה')
       : 'הסתיימה'
 
   }));
