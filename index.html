@@ -6786,6 +6786,7 @@ function expireAuth() {
     .getElementById('idle-warning-overlay')
     ?.classList.remove('show');
 closeAttendanceHistory();
+	document.getElementById('attendance-special-overlay')?.remove();
   resetKesherCenterState();
 }
 
@@ -22800,7 +22801,7 @@ function openAttendanceCenter() {
 
         <div style="display:flex;
           justify-content:space-between;
-          align-items:center;">
+          align-items:center;gap:10px;flex-wrap:wrap;">
 
           <h2>📋 מרכז נוכחות</h2>
 		  <button class="btn-action"
@@ -22813,6 +22814,11 @@ function openAttendanceCenter() {
   style="background:#f3edff;color:#7c3aed;font-weight:800;"
   onclick="openAttendanceHistory()">
   📜 היסטוריית שינויים
+</button>
+<button class="btn-action"
+  style="background:#eaf8ef;color:#168a4a;font-weight:800;"
+  onclick="openAttendanceSpecialDays()">
+  📅 ימים מיוחדים
 </button>
           <button class="btn-action"
             onclick="closeAttendanceCenter()">
@@ -24273,6 +24279,462 @@ async function downloadAttendanceArchiveFile(
     button.textContent = originalText;
 
   }
+}
+	function openAttendanceSpecialDays() {
+  if (!authToken || IS_HAR_AMOR) return;
+
+  document.getElementById('attendance-special-overlay')?.remove();
+
+  const token = authToken;
+  const overlay = document.createElement('div');
+
+  overlay.id = 'attendance-special-overlay';
+  overlay.className = 'overlay';
+  overlay.style.zIndex = '10020';
+
+  overlay.innerHTML = `
+    <div class="dialog" dir="rtl"
+      style="width:96%;max-width:950px;max-height:90vh;overflow:auto;text-align:right;">
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+
+        <h2>📅 ניהול ימים מיוחדים</h2>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-action" id="asd-refresh">
+            🔄 רענון
+          </button>
+          <button type="button" class="btn-action" id="asd-close">
+            ✕ סגור
+          </button>
+        </div>
+      </div>
+
+      <fieldset id="asd-fields"
+        style="border:1px solid #ddd;border-radius:12px;padding:16px;margin:16px 0;"
+        disabled>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-action" id="asd-prev">חודש קודם</button>
+          <strong id="asd-month"></strong>
+          <button type="button" class="btn-action" id="asd-next">חודש הבא</button>
+        </div>
+
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin:16px 0;">
+
+          <label>תאריך עברי
+            <select id="asd-date"></select>
+          </label>
+
+          <label>סוג היום
+            <select id="asd-mode">
+              <option value="free">ללא הגבלת שעות</option>
+              <option value="custom">שעות מותאמות</option>
+              <option value="closed">יום ללא לימודים</option>
+            </select>
+          </label>
+
+        </div>
+
+        <div id="asd-times" style="display:flex;gap:12px;flex-wrap:wrap;">
+
+          <label>תחילת נוכחות
+            <input type="time" id="asd-start" value="20:00">
+          </label>
+
+          <label>סיום נוכחות
+            <input type="time" id="asd-end" value="23:00">
+          </label>
+
+          <label>תחילת חלון הזיכוי
+            <input type="time" id="asd-creditStart" value="20:30">
+          </label>
+
+          <label>סוף חלון הזיכוי
+            <input type="time" id="asd-creditEnd" value="22:30">
+          </label>
+
+        </div>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:15px;">
+
+          <input id="asd-note" maxlength="80"
+            placeholder="הערה (לא חובה)"
+            style="flex:1;min-width:160px;">
+
+          <button type="button" class="btn-action" id="asd-save">
+            💾 שמירת הגדרה
+          </button>
+
+        </div>
+
+      </fieldset>
+
+      <div id="asd-status" role="status"
+        style="margin:12px 0;font-weight:600;">
+      </div>
+
+      <h3>ימים שהוגדרו ידנית</h3>
+
+      <div style="overflow:auto;">
+        <table style="width:100%;border-collapse:collapse;text-align:right;">
+
+          <thead style="background:#f3f4f6;">
+            <tr>
+              <th>תאריך עברי</th>
+              <th>סוג היום</th>
+              <th>הערה</th>
+              <th>עודכן על ידי</th>
+              <th>פעולות</th>
+            </tr>
+          </thead>
+
+          <tbody id="asd-rows"></tbody>
+
+        </table>
+      </div>
+    </div>`;
+
+  document.body.appendChild(overlay);
+  overlay.classList.add('show');
+
+  const el = id => overlay.querySelector('#asd-' + id);
+
+  const fields = ['start','end','creditStart','creditEnd'];
+
+  const defaults = {
+    start:'20:00',
+    end:'23:00',
+    creditStart:'20:30',
+    creditEnd:'22:30'
+  };
+
+  const labels = {
+    free:'ללא הגבלת שעות',
+    custom:'שעות מותאמות',
+    closed:'יום ללא לימודים'
+  };
+
+  let rows = [], busy = false, loaded = false;
+  let cursor = new Date('2000-01-01T12:00:00Z');
+
+  function active() {
+    if (authToken !== token) overlay.remove();
+    return overlay.isConnected;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    el('refresh').disabled = value;
+    el('fields').disabled = value || !loaded;
+
+    el('rows').querySelectorAll('button')
+      .forEach(button => button.disabled = value);
+  }
+
+  function monthDays() {
+    const h = getHebrewDateParts(cursor);
+    const first = new Date(cursor);
+
+    first.setUTCDate(first.getUTCDate() - h.day + 1);
+
+    const days = [];
+
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(first);
+      d.setUTCDate(d.getUTCDate() + i);
+
+      const p = getHebrewDateParts(d);
+
+      if (p.month !== h.month || p.year !== h.year) break;
+
+      days.push({
+        date:d,
+        iso:d.toISOString().slice(0,10),
+        day:p.day
+      });
+    }
+
+    return {h,days};
+  }
+
+  function getRule(date) {
+    return rows.find(row => row.date === date);
+  }
+
+  function expected(date) {
+    const row = getRule(date);
+
+    if (!row) return null;
+
+    const {date:ignoredDate,hebrew:ignoredHebrew,...rule} = row;
+
+    return JSON.stringify(rule);
+  }
+
+  function toggleTimes() {
+    el('times').style.display =
+      el('mode').value === 'custom' ? 'flex' : 'none';
+  }
+
+  function fillForm() {
+    const rule = getRule(el('date').value);
+
+    el('mode').value = rule?.mode || 'free';
+    el('note').value = rule?.note || '';
+
+    fields.forEach(field =>
+      el(field).value = rule?.[field] || defaults[field]
+    );
+
+    toggleTimes();
+  }
+
+  function showMonth(selected) {
+    const {h,days} = monthDays();
+
+    el('month').textContent =
+      h.month + ' ' + hebrewYearLetters(h.year);
+
+    const options = [];
+
+    days.forEach(item => {
+
+      const weekday = item.date.getUTCDay();
+      const blocked = weekday === 5 || weekday === 6;
+
+      const label = hebrewDayNumber(item.day) +
+        ' ' + h.month + ' (' +
+        item.iso.split('-').reverse().join('/') + ')' +
+        (blocked ? ' — שישי/שבת' : '');
+
+      const opt = new Option(label,item.iso);
+      opt.disabled = blocked;
+
+      options.push(opt);
+    });
+
+    el('date').replaceChildren(...options);
+
+    const available = options.filter(option => !option.disabled);
+
+    el('date').value =
+      available.some(option => option.value === selected)
+        ? selected
+        : (available[0]?.value || '');
+
+    fillForm();
+  }
+
+  function moveMonth(direction) {
+    const {days} = monthDays();
+
+    cursor = new Date(
+      direction < 0
+        ? days[0].date
+        : days[days.length-1].date
+    );
+
+    cursor.setUTCDate(cursor.getUTCDate() + direction);
+
+    showMonth();
+  }
+
+  function renderRows() {
+    const tbody = el('rows');
+    tbody.replaceChildren();
+
+    if (!rows.length) {
+      const tr = tbody.insertRow();
+      const td = tr.insertCell();
+
+      td.colSpan = 5;
+      td.textContent = 'אין עדיין ימים שהוגדרו ידנית';
+
+      return;
+    }
+
+    rows.forEach(rule => {
+
+      const tr = tbody.insertRow();
+      let description = labels[rule.mode] || 'לא ידוע';
+
+      if (rule.mode === 'custom') {
+        description += ' | ' + rule.start + '–' + rule.end +
+          ' | זיכוי: ' + rule.creditStart + '–' + rule.creditEnd;
+      }
+
+      [
+        rule.hebrew || rule.date,
+        description,
+        rule.note || '—',
+        rule.updatedBy || '—'
+      ].forEach(value => {
+
+        const td = tr.insertCell();
+        td.textContent = value;
+        td.style.padding = '9px';
+
+      });
+
+      const td = tr.insertCell();
+
+      const edit = document.createElement('button');
+      edit.className = 'btn-action';
+      edit.textContent = '✏️ עריכה';
+
+      edit.onclick = () => {
+        if (!active() || busy) return;
+
+        cursor = new Date(rule.date + 'T12:00:00Z');
+        showMonth(rule.date);
+
+        el('fields').scrollIntoView({block:'nearest'});
+      };
+
+      const remove = document.createElement('button');
+      remove.className = 'btn-action';
+      remove.textContent = '🗑 מחיקה';
+
+      remove.onclick = () => {
+        if (!active() || busy) return;
+
+        if (confirm('למחוק את ההגדרה ליום ' +
+            (rule.hebrew || rule.date) + '?')) {
+
+          request('deleteAttendanceSpecialDay',{
+            date:rule.date,
+            expectedRule:expected(rule.date)
+          });
+        }
+      };
+
+      td.append(edit,remove);
+    });
+  }
+
+  async function request(action, changes = {}) {
+
+    if (!active() || busy) return;
+
+    setBusy(true);
+
+    el('status').textContent = 'מעדכן נתונים...';
+
+    try {
+
+      const response = await kollelFetch(API_URL,{
+        method:'POST',
+        headers:{
+          'Content-Type':'text/plain;charset=utf-8'
+        },
+        body:JSON.stringify({
+          action,
+          token,
+          ...changes
+        })
+      });
+
+      const data = await response.json();
+
+      if (!active()) return;
+
+      if (!data.ok) {
+        throw new Error(data.error || 'לא ניתן להשלים את הפעולה');
+      }
+
+      rows = Array.isArray(data.rows) ? data.rows : [];
+
+      if (!loaded) {
+        cursor = new Date(data.today + 'T12:00:00Z');
+      }
+
+      const selected = changes.date ||
+        (loaded ? el('date').value : data.today);
+
+      loaded = true;
+
+      showMonth(selected);
+      renderRows();
+
+      el('status').textContent =
+        action === 'saveAttendanceSpecialDay'
+          ? '✅ ההגדרה נשמרה בהצלחה'
+          : action === 'deleteAttendanceSpecialDay'
+            ? '✅ ההגדרה נמחקה בהצלחה'
+            : 'הנתונים מעודכנים';
+
+    } catch(error) {
+
+      if (active()) {
+        el('status').textContent =
+          error.message + ' — ניתן לרענן ולנסות שוב';
+      }
+
+    } finally {
+
+      if (active()) setBusy(false);
+    }
+  }
+
+  el('close').onclick = () => overlay.remove();
+
+  el('prev').onclick = () => moveMonth(-1);
+  el('next').onclick = () => moveMonth(1);
+
+  el('date').onchange = fillForm;
+  el('mode').onchange = toggleTimes;
+
+  el('refresh').onclick = () =>
+    request('getAttendanceSpecialDays');
+
+  el('save').onclick = () => {
+
+    if (busy || !active()) return;
+
+    const date = el('date').value;
+    const mode = el('mode').value;
+
+    const changes = {
+      date,
+      mode,
+      note:el('note').value,
+      expectedRule:expected(date)
+    };
+
+    const weekday = new Date(date + 'T12:00:00Z').getUTCDay();
+
+    if (!date || weekday === 5 || weekday === 6) {
+
+      el('status').textContent =
+        'לא ניתן להגדיר ימים מיוחדים בשישי ושבת';
+
+      return;
+    }
+
+    if (mode === 'custom') {
+
+      fields.forEach(field =>
+        changes[field] = el(field).value
+      );
+
+      if (fields.some(field => !changes[field]) ||
+          changes.start >= changes.end ||
+          changes.creditStart < changes.start ||
+          changes.creditEnd > changes.end ||
+          changes.creditStart >= changes.creditEnd) {
+
+        el('status').textContent =
+          'חלון הזיכוי חייב להיות בתוך שעות הנוכחות';
+
+        return;
+      }
+    }
+
+    request('saveAttendanceSpecialDay',changes);
+  };
+
+  request('getAttendanceSpecialDays');
 }
 </script>
 </body>
